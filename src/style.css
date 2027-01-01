@@ -1569,7 +1569,19 @@ html[data-theme="light"] .continue code { color: var(--g-accent-light); }
 .text-action { display: inline-flex; align-items: center; gap: 9px; min-height: 44px; padding: 8px 0; color: var(--g-accent-light); background: none; border: 0; font: inherit; font-size: 12px; font-weight: 700; text-align: left; }
 .text-action .ui-icon { width: 16px; height: 16px; }
 .subject-cards .text-action { margin-top: auto; }
-.home-faculties,.home-access,.home-resources,.faculty-directory { width: 90%; max-width: 1116px; margin: 0 auto; padding: 64px 0; }
+.home-faculties,.home-pathways,.home-access,.home-resources,.faculty-directory { width: 90%; max-width: 1116px; margin: 0 auto; padding: 64px 0; }
+.pathway-card-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 20px; }
+.pathway-card { display: flex; flex-direction: column; gap: 10px; padding: 22px; background: var(--g-panel); border: 1px solid var(--g-border); border-radius: 12px; transition: border-color .18s ease, transform .18s ease; }
+.pathway-card:hover,.pathway-card:focus-within { border-color: var(--g-accent); transform: translateY(-3px); }
+.pathway-card-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pathway-code { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: var(--g-accent); color: #071018; font-size: 13px; font-weight: 800; }
+.pathway-count { color: var(--g-muted); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; font-weight: 700; }
+.pathway-card h3 { margin: 2px 0 0; font-size: 20px; line-height: 1.25; }
+.pathway-card p { margin: 0; color: var(--g-muted); font-size: 13px; line-height: 1.8; }
+.pathway-card .text-action { margin-top: auto; border-top: 1px solid var(--g-border); padding-top: 14px; }
+.pathway-note { margin: 26px 0 0; color: var(--g-muted); font-size: 12.5px; line-height: 1.8; max-width: 780px; }
+@media(max-width:900px){ .pathway-card-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media(max-width:620px){ .pathway-card-grid { grid-template-columns: 1fr; } }
 .catalogue-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 35px; margin-bottom: 30px; }
 .catalogue-heading h2 { max-width: 430px; }
 .catalogue-heading p { max-width: 460px; margin: 0; }

@@ -4,6 +4,10 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/api/me', route => route.fulfill({ json: { ok: true, member: { name: 'Learner', gworldId: 'GW-26-123456' } } }));
   await page.route('**/api/stats', route => route.fulfill({ json: { ok: true, metrics: { achievements: 8, students: 24, instructors: 2 } } }));
   await page.route('**/api/settings', route => route.fulfill({ json: { ok: true } }));
+  await page.route('**/api/learning/state', route => route.request().method() === 'PUT'
+    ? route.fulfill({ json: { ok: true } })
+    : route.fulfill({ json: { ok: true, record: {} } }));
+  await page.route('**/api/learning/certificates', route => route.fulfill({ json: { ok: true, certificates: [] } }));
   // The restored slider must not depend on this unavailable endpoint.
   await page.route('**/api/articles?**', route => route.abort());
   await page.addInitScript(() => localStorage.setItem('gworld', JSON.stringify({ name: 'Learner', gworldId: 'GW-26-123456', token: '1'.repeat(64) })));
@@ -66,8 +70,8 @@ test('mobile, both themes, gradient and reduced motion', async ({ page }) => {
 test('original CTAs navigate and home remounts cleanly', async ({ page }) => {
   await openHome(page);
   for (const [index, label, heading] of [
-    [0, 'Explore courses', 'Our Faculties'],
-    [1, 'Discover tech skills', 'Build practical skills.'],
+    [0, 'Explore learning paths', 'Learning paths'],
+    [1, 'Enter the laboratory', 'Practical laboratory'],
     [2, 'Explore JAMB', 'Your JAMB learning and information centre.'],
   ]) {
     await page.getByRole('button', { name: `Go to slide ${index + 1}` }).click();
@@ -119,18 +123,14 @@ test('shared educational styling and mobile layouts cover key learning pages', a
     await expect(page.locator('main')).toHaveId('main-content');
     await expect(page.locator('h1')).toHaveCount(1);
   };
-  for (const screen of ['courses', 'tech-skills', 'ai-tech', 'jamb', 'opportunities', 'research', 'project-writer', 'academic', 'work-ready', 'support']) {
+  for (const screen of ['jamb', 'opportunities', 'research', 'project-writer', 'academic', 'work-ready', 'support']) {
     await page.locator(`article[data-a="${screen}"]`).click();
     await expect(page.locator('main')).toHaveAttribute('data-screen', screen);
     await checkLayout();
     await expect(page.locator('.page-icon')).toBeVisible();
     await page.getByRole('button', { name: 'G WORLD home' }).click();
   }
-  await page.locator('article[data-a="courses"]').click();
-  await page.locator('button[data-a="faculty-management"]').click();
-  await page.locator('article[data-a="course-accounting"]').click();
-  await checkLayout();
-  await page.getByRole('button', { name: 'MAKE PAYMENT', exact: true }).click();
+  await page.locator('.home-access').getByRole('button', { name: 'Request course access' }).click();
   await expect(page.locator('.payment-card')).toBeVisible();
   await checkLayout();
   await page.getByRole('button', { name: 'LOG OUT', exact: true }).click();
@@ -150,12 +150,13 @@ test('reference-style desktop navigation has working links and active state', as
   await expect(nav.locator('.site-nav-links')).toBeVisible();
   await expect(nav.getByRole('button', { name: 'Open navigation menu' })).toBeHidden();
   await expect(nav.locator('[aria-current="page"]')).toHaveText('Home');
-  await nav.getByRole('button', { name: 'Faculties', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Our Faculties' })).toBeVisible();
-  await expect(nav.locator('[aria-current="page"]')).toHaveText('Faculties');
-  await page.locator('button[data-a="faculty-management"]').click();
-  await page.locator('article[data-a="course-accounting"]').click();
-  await expect(nav.locator('[aria-current="page"]')).toHaveText('Faculties');
+  await nav.getByRole('button', { name: 'Learning paths', exact: true }).click();
+  await expect(page.locator('.ws-layout')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Learning paths' })).toBeVisible();
+  await expect(nav.locator('[aria-current="page"]')).toHaveText('Learning paths');
+  await page.locator('[data-path="finance"]').click();
+  await page.locator('[data-open="0"]').click();
+  await expect(nav.locator('[aria-current="page"]')).toHaveText('Learning paths');
   await nav.getByRole('button', { name: 'Resources', exact: true }).click();
   await expect(page.locator('main')).toHaveAttribute('data-screen', 'academic');
   await expect(nav.locator('[aria-current="page"]')).toHaveText('Resources');
@@ -236,59 +237,85 @@ test('welcome shows requested placeholder totals without fetching live statistic
   await expect(metrics.locator('strong')).toHaveText(['20', '30', '10']);
 });
 
-test('faculty showcase filters and all three faculties open their own roadmaps', async ({ page }) => {
+test('the home page showcases the 2027 pathways and opens the workspace curriculum', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await openHome(page);
-  const showcase = page.locator('.home-faculties');
-  await expect(showcase.locator('.faculty-card')).toHaveCount(3);
-  await showcase.getByRole('button', { name: 'Art', exact: true }).click();
-  await expect(showcase.locator('.faculty-card')).toHaveCount(1);
-  await expect(showcase.getByRole('heading', { name: 'Faculty of Art', exact: true })).toBeVisible();
-  await showcase.getByRole('button', { name: 'Explore faculty' }).click();
-  await expect(page.getByRole('heading', { name: 'Faculty of Art', exact: true })).toBeVisible();
-  await page.locator('article[data-a="course-english"]').click();
-  await expect(page.getByRole('heading', { name: 'English Language', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'MAKE PAYMENT', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Return to faculty' }).click();
-  await page.getByRole('button', { name: 'All faculties', exact: false }).click();
-  await page.locator('button[data-a="faculty-science"]').click();
-  await page.locator('article[data-a="course-mathematics"]').click();
-  await expect(page.getByRole('heading', { name: 'Mathematics', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'MAKE PAYMENT', exact: true })).toHaveCount(0);
+  const showcase = page.locator('.home-pathways');
+  await expect(showcase.locator('.pathway-card')).toHaveCount(6);
+  await expect(showcase.getByRole('heading', { name: 'Financial Analysis', exact: true })).toBeVisible();
+  await showcase.getByRole('button', { name: 'Open pathway', exact: false }).first().click();
+  await expect(page.locator('.ws-layout')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Learning paths' })).toBeVisible();
+  await expect(page.locator('.course-list button.active')).toContainText('Data Analytics');
+  await expect(page.locator('.course-list button')).toHaveCount(22);
+});
+
+test('a learner can study a module, save an answer and be scored by a lesson quiz', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await openHome(page);
+  await page.locator('.site-nav-link[data-a="paths"]').click();
+  await page.locator('[data-path="finance"]').click();
+  await page.locator('[data-open="0"]').click();
+  await expect(page.getByRole('heading', { name: 'Accounting principles and double-entry', exact: true })).toBeVisible();
+  await page.locator('[data-lesson="0"]').first().click();
+  await page.locator('#studyAnswer').fill('A short explanation of the lesson in my own words.');
+  await page.locator('#saveStudyAnswer').click();
+  await expect(page.locator('#studySaved')).toContainText('saved');
+  await page.locator('input[name="lessonq0"]').first().check();
+  await page.locator('#submitLessonQuiz').click();
+  await expect(page.locator('#lessonQuizResult')).toContainText('Result');
 });
 
 test('new homepage sections have working CTAs and fit narrow screens', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await openHome(page);
-  for (const selector of ['.subject-band', '.home-faculties', '.learning-invitation', '.home-access', '.approach-band', '.home-resources', '.learning-footer']) {
+  for (const selector of ['.subject-band', '.home-pathways', '.learning-invitation', '.home-access', '.approach-band', '.home-resources', '.learning-footer']) {
     await expect(page.locator(selector)).toBeVisible();
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.getByRole('button', { name: 'Read the introduction', exact: false }).click();
-  await expect(page.getByRole('heading', { name: 'Introduction to Python', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'G WORLD home' }).click();
+  await page.getByRole('button', { name: 'Explore the mentor directory', exact: false }).click();
+  await expect(page.getByRole('heading', { name: 'Mentors by course', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Learning home' }).click();
   await page.locator('.learning-footer').getByRole('button', { name: 'Contact support', exact: false }).click();
   await expect(page.getByRole('heading', { name: 'How can we help?' })).toBeVisible();
 });
 
-test('Excel card opens its topics directly and is also reachable from Tech Skills', async ({ page }) => {
+test('every workspace section opens, stays responsive and returns to the home page', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
   await openHome(page);
-  await page.locator('.subject-band').getByRole('button', { name: 'Explore Excel', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Excel Topics', exact: true })).toBeVisible();
-  await expect(page.locator('.doors .grid article')).toHaveCount(12);
-  await expect(page.getByRole('heading', { name: 'Formulas and cell references' })).toBeVisible();
-  await expect(page.locator('.site-nav-link[data-a="tech-skills"]')).toHaveAttribute('aria-current', 'page');
-  await page.getByRole('button', { name: 'Back to Tech Skills' }).click();
-  await page.locator('article[data-a="excel-course"]').click();
-  await expect(page.getByRole('heading', { name: 'Excel Topics', exact: true })).toBeVisible();
+  await page.locator('.site-nav-link[data-a="paths"]').click();
+  const sections = [
+    ['dashboard', 'Build expertise that creates opportunities.'],
+    ['videos', 'Video classroom'],
+    ['mentors', 'Mentors by course'],
+    ['quiz', 'Quiz centre'],
+    ['labs', 'Practical laboratory'],
+    ['ai', 'AI toolkit'],
+    ['library', 'Knowledge library'],
+    ['career', 'Career office'],
+    ['roadmap', '2027 roadmap'],
+    ['progress', 'My progress']
+  ];
+  for (const [id, heading] of sections) {
+    await page.locator(`.ws-nav-link[data-ws-nav="${id}"]`).click();
+    await expect(page.getByRole('heading', { name: heading, exact: false }).first()).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+  await page.locator('.ws-menu').click();
+  await page.locator('.ws-foot-link[data-a="home"]').click();
+  await expect(page.locator('.home-slider')).toBeVisible();
+  expect(errors).toEqual([]);
 });
 
 test('subpage heroes have distinct art and grids adapt at desktop, tablet and narrow mobile widths', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await openHome(page);
   const scenes = new Set();
-  for (const screen of ['courses', 'tech-skills', 'ai-tech', 'jamb', 'opportunities', 'research', 'project-writer', 'academic', 'work-ready', 'support']) {
+  for (const screen of ['jamb', 'opportunities', 'research', 'project-writer', 'academic', 'work-ready', 'support']) {
     await page.locator(`article[data-a="${screen}"]`).click();
     await expect(page.locator('.subpage-hero .page-illustration')).toBeVisible();
     const art = page.locator('.subpage-hero .page-illustration');
@@ -307,36 +334,13 @@ test('subpage heroes have distinct art and grids adapt at desktop, tablet and na
     await page.locator('.page-breadcrumb button').click();
   }
 });
-test('course hero art and grid preserve navigation, themes and mobile course access', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  await openHome(page);
-  await page.locator('.subject-band').getByRole('button', { name: 'Explore Excel', exact: true }).click();
-  await expect(page.locator('.page-illustration')).toHaveAttribute('data-scene', 'spreadsheet');
-  const columns = page.locator('.doors .grid');
-  expect(await columns.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(3);
-  await page.getByRole('button', { name: 'Switch colour theme' }).click();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  await expect(page.locator('.subpage-hero')).toBeVisible();
-  await page.setViewportSize({ width: 820, height: 1000 });
-  expect(await columns.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(2);
-  await page.setViewportSize({ width: 390, height: 844 });
-  expect(await columns.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(1);
-  await page.getByRole('button', { name: 'Back to Tech Skills' }).click();
-  await page.locator('article[data-a="python-course"]').click();
-  await expect(page.locator('.page-illustration')).toHaveAttribute('data-scene', 'terminal');
-  await page.locator('article[data-a="python-intro"]').click();
-  await expect(page.locator('.page-illustration')).toHaveAttribute('data-scene', 'functions');
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-});
-
-test('faculty and resource sections load six distinct photographs and stay responsive', async ({ page }) => {
+test('retained home story images load and the page stays responsive at every width', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await openHome(page);
-  const photographs = page.locator('.home-faculties img, .home-resources img');
-  await expect(photographs).toHaveCount(6);
+  const photographs = page.locator('.home-resources img');
+  await expect(photographs).toHaveCount(3);
   const sources = await photographs.evaluateAll(images => images.map(image => image.getAttribute('src')));
-  expect(new Set(sources).size).toBe(6);
+  expect(new Set(sources).size).toBe(3);
   expect(sources.every(src => src.startsWith('/assets/sections/'))).toBe(true);
   for (const image of await photographs.all()) {
     await image.scrollIntoViewIfNeeded();
@@ -346,8 +350,8 @@ test('faculty and resource sections load six distinct photographs and stay respo
     await page.setViewportSize({ width, height: 950 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
-  await page.locator('.home-faculties').getByRole('button', { name: 'Art', exact: true }).click();
-  await expect(page.locator('.home-faculties img')).toHaveAttribute('src', '/assets/sections/art.webp');
+  await page.locator('.home-pathways').getByRole('button', { name: 'View all 22 pathways' }).click();
+  await expect(page.locator('.course-list button')).toHaveCount(22);
 });
 
 test('cached identity without a valid server session cannot enter the homepage', async ({ page }) => {
@@ -369,11 +373,12 @@ test('unavailable session service fails closed and shows a connection notice', a
   await expect(page.getByRole('status')).toContainText('could not verify your session');
   await expect(page.locator('.home-slider')).toHaveCount(0);
 });
-test('configured prices are consistent across Python, Work Ready and payment', async ({ page }) => {
+test('the configured price is consistent on the home page, Work Ready and the payment screen', async ({ page }) => {
   await page.route('**/api/settings', route => route.fulfill({ json: { ok: true, payment: { amount: 4500, provider: 'Test Bank', accountName: 'Test Account', accountNumber: '1234567890' } } }));
   await openHome(page);
-  await page.locator('.subject-band').getByRole('button', { name: 'Explore Python', exact: true }).click();
-  await expect(page.locator('[data-payment-price]')).toContainText('4,500');
+  await expect(page.locator('[data-home-price]')).toContainText('4,500');
+  await page.locator('.home-access').getByRole('button', { name: 'Request course access' }).click();
+  await expect(page.locator('.payment-card')).toContainText('4,500');
   await page.getByRole('button', { name: 'G WORLD home', exact: true }).click();
   await page.locator('article[data-a="work-ready"]').click();
   await page.locator('article[data-a="work-course"]').first().click();

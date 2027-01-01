@@ -1,8 +1,12 @@
 import { cachedToken, validMember } from "./session.js";
 import { enhanceSubpage, pageIllustration } from "./page-design.js";
-import { FACULTIES, EXTRA_COURSES, facultyForScreen } from "./catalogue.js";
-import { subjectSection, facultySection, facultyCards, learningInvitation, accessSection, approachSection, resourceSection, homeFooter } from "./home-sections.js";
+import { subjectSection, pathwaySection, learningInvitation, accessSection, approachSection, resourceSection, homeFooter } from "./home-sections.js";
+import {
+  workspacePage, workspaceShell, configureWorkspaceHost, loadWorkspaceRecord, handleWorkspaceEvent,
+  resetWorkspaceRecord, focusPathway, workspacePageForAction, workspaceLoaded
+} from "./academy/workspace.js";
 import "./style.css";
+import "./workspace.css";
 import QRCode from "qrcode";
 import { mountHero, homeSlider } from "./hero.js";
 import { icon, sectionIcon } from "./icons.js";
@@ -348,10 +352,9 @@ const pageTitle = document.querySelector('#page-title');
 function navigationHeader(admin = false) {
   const links = admin
     ? [['admin', 'Dashboard'], ['admin-payments', 'Payments'], ['admin-members', 'Members'], ['admin-support', 'Support'], ['admin-settings', 'Settings']]
-    : [['home', 'Home'], ['courses', 'Faculties'], ['tech-skills', 'Tech Skills'], ['jamb', 'JAMB'], ['academic', 'Resources'], ['support', 'Support']];
+    : [['home', 'Home'], ['paths', 'Learning paths'], ['mentors', 'Mentors'], ['jamb', 'JAMB'], ['academic', 'Resources'], ['support', 'Support']];
   let active = state.screen;
-  if (active.startsWith('course-') || active.startsWith('faculty-')) active = 'courses';
-  if (active.startsWith('python-') || active === 'excel-course' || active === 'ai-tech') active = 'tech-skills';
+  if (active.startsWith('ws-')) active = ['mentors', 'mentorCourse', 'mentorProfile'].includes(active.slice(3)) ? 'mentors' : 'paths';
   if (active.startsWith('jamb-') || active === 'combination-result') active = 'jamb';
   if (['opportunities', 'research', 'project-writer'].includes(active)) active = 'academic';
   return `<header class="site-header">
@@ -440,7 +443,7 @@ function decorateLearningPages() {
   const main = app.querySelector('main');
   if (!main) return;
   main.id = 'main-content';
-  if (state.screen === 'splash') return;
+  if (state.screen === 'splash' || state.screen.startsWith('ws-')) return;
   main.dataset.screen = state.screen;
   app.querySelectorAll('.form-error, .field-error').forEach((slot, i) => {
     slot.setAttribute('aria-live', 'polite');
@@ -498,6 +501,45 @@ function decorateLearningPages() {
   });
 }
 
+/* =========================================================
+   Learning workspace bridge
+   ========================================================= */
+
+const workspaceContext = () => ({ member: state.member });
+
+function renderWorkspaceScreen() {
+  const page = state.screen.slice(3);
+  const entry = workspacePage(page);
+  if (!entry) {
+    state.screen = 'ws-dashboard';
+    const fallback = workspacePage('dashboard');
+    return workspaceShell('dashboard', fallback.html, workspaceContext());
+  }
+  return workspaceShell(page, entry.html, workspaceContext());
+}
+
+function openWorkspace(action) {
+  const screen = workspacePageForAction(action);
+  if (!screen) return false;
+  if (!workspaceLoaded()) loadWorkspaceRecord({ quiet: true });
+  goTo(screen);
+  return true;
+}
+
+function openPathway(id) {
+  if (!focusPathway(id)) return false;
+  if (!workspaceLoaded()) loadWorkspaceRecord({ quiet: true });
+  goTo('ws-courses');
+  return true;
+}
+
+configureWorkspaceHost({
+  api,
+  goTo: (screen, data = {}) => goTo(screen, data),
+  redraw: () => render(),
+  toast: (message, tone) => showToast(message, tone === 'warn' ? 5200 : 3600)
+});
+
 function screenHTML() {
   if (state.screen === "splash") return renderSplash();
   if (state.screen === "entry") return renderEntry();
@@ -505,15 +547,7 @@ function screenHTML() {
   if (state.screen === "existing") return renderExisting();
   if (state.screen === "card") return renderCard();
   if (state.screen === "home") return renderHome();
-  if (state.screen === "courses") return renderCourses();
-  if (state.screen.startsWith("faculty-")) return renderFaculty();
-  if (state.screen.startsWith("course-")) return renderCoursePage();
-  if (state.screen === "tech-skills") return renderTechSkills();
-  if (state.screen === "excel-course") return renderExcelCourse();
-  if (state.screen === "python-course") return renderPythonCourse();
-  if (state.screen === "python-intro") return renderPythonIntro();
-  if (state.screen === "python-practice") return renderPythonPractice();
-  if (state.screen === "ai-tech") return renderAiTech();
+  if (state.screen.startsWith("ws-")) return renderWorkspaceScreen();
   if (state.screen === "jamb") return renderJamb();
   if (state.screen === "jamb-information" ||
     state.screen === "jamb-news") return renderJambInfoNews();
@@ -901,7 +935,7 @@ function renderHome() {
                 <li>${icon('check')}<span>Connect new knowledge to practical skills.</span></li>
                 <li>${icon('check')}<span>Build a study routine that works for you.</span></li>
               </ul>
-              <div class="welcome-actions"><button class="primary" type="button" data-a="courses">Find your next course ${icon('arrow')}</button><div class="welcome-identity"><small>YOUR G WORLD ID</small><code>${esc(m.gworldId)}</code></div></div>
+              <div class="welcome-actions"><button class="primary" type="button" data-a="paths">Choose your next pathway ${icon('arrow')}</button><div class="welcome-identity"><small>YOUR G WORLD ID</small><code>${esc(m.gworldId)}</code></div></div>
             </div>
           </div>
           <div class="welcome-highlights" aria-label="G WORLD totals">
@@ -912,7 +946,7 @@ function renderHome() {
           <p class="welcome-metrics-note">Placeholder totals shown while live metrics are being connected.</p>
         </section>
 
-        ${facultySection()}
+        ${pathwaySection()}
         ${subjectSection()}
 
         <section class="doors">
@@ -921,27 +955,27 @@ function renderHome() {
 
           <div class="grid">
 
-            <article data-a="courses">
+            <article data-a="paths">
               <small>01</small>
-              <h3>Faculties</h3>
+              <h3>Learning paths</h3>
               <p>
-                Find your direction in the Faculty of Management Science, Faculty of Art or Faculty of Science. Preview a roadmap and plan your next step.
+                Choose from twenty-two 2027 professional pathways, from data analytics and finance to AI video production, automation and cybersecurity.
               </p>
             </article>
 
-            <article data-a="tech-skills">
+            <article data-a="videos">
               <small>02</small>
-              <h3>Tech Skills</h3>
+              <h3>Video classroom</h3>
               <p>
-                Explore Python, spreadsheets, databases and web development. Start with the basics and connect your learning to practical projects.
+                Follow verified provider courses that match each written module, then finish with a practical capstone you can show.
               </p>
             </article>
 
-            <article data-a="ai-tech">
+            <article data-a="mentors">
               <small>03</small>
-              <h3>AI & Technology</h3>
+              <h3>Mentor directory</h3>
               <p>
-                Make sense of AI tools, emerging technologies and research. Explore what they do, where they help, and how to use them thoughtfully.
+                Study the practitioners who teach this work in public, grouped by pathway, with the official channels that could be identified.
               </p>
             </article>
 
@@ -963,7 +997,7 @@ function renderHome() {
 
             <article data-a="research">
               <small>06</small>
-              <h3>Discoveries & Research</h3>
+              <h3>Discoveries &amp; Research</h3>
               <p>
                 Explore ideas that expand your understanding. Learn to question evidence, interpret findings and connect discoveries to everyday life.
               </p>
@@ -997,7 +1031,7 @@ function renderHome() {
               <small>10</small>
               <h3>G WORLD Support</h3>
               <p>
-                Get help with your account, courses, payments or technical questions. Send the team a message with the details of your challenge.
+                Get help with your account, learning pathways, payments or technical questions. Send the team a message with the details of your challenge.
               </p>
             </article>
 
@@ -1010,707 +1044,6 @@ function renderHome() {
         ${approachSection()}
         ${resourceSection()}
         ${homeFooter()}
-
-      </main>
-    `;
-}
-
-function renderCourses() {
-  return `<main class="home">${commonNav()}
-    <section class="hero"><div class="eyebrow">ACADEMIC PATHWAYS</div><h1>Find your faculty.<br>Shape your learning journey.</h1><p>Choose a faculty to explore its subjects and introductory roadmaps. Existing management courses remain available; new Art and Science roadmaps are marked as previews.</p></section>
-    <section class="faculty-directory"><h2>Our Faculties</h2><div class="faculty-card-grid">${facultyCards()}</div></section>
-    ${supportButton()}<footer>G WORLD · Discover What You Need to Know.</footer>
-  </main>`;
-}
-
-function renderFaculty() {
-  const faculty = facultyForScreen(state.screen);
-  if (!faculty) return renderCourses();
-  return `<main class="home">${commonNav()}
-    <section class="hero"><div class="eyebrow">G WORLD · FACULTIES</div><h1>${faculty.title}</h1><p>${faculty.description}</p></section>
-    <section class="doors"><h2>Available Courses</h2><div class="grid">${faculty.courses.map(([id,title,description], i) => `<article data-a="${id}"><small>${EXTRA_COURSES[id] ? 'ROADMAP PREVIEW' : String(i+1).padStart(2,'0')}</small><h3>${title}</h3><p>${description}</p></article>`).join('')}</div></section>
-    ${faculty.id !== 'management' ? '<section class="continue"><div><div class="eyebrow">WHAT TO EXPECT</div><h2>A starting point, not a published full course.</h2><p>These introductory roadmaps help you explore the faculty. Full lessons, assessments and paid access are not yet available for these previews.</p></div></section>' : ''}
-    <div class="faculty-return"><button class="secondary" type="button" data-a="courses">← All faculties</button></div>
-    ${supportButton()}<footer>G WORLD · Discover What You Need to Know.</footer>
-  </main>`;
-}
-
-function renderCoursePage() {
-  const courseMap = {
-      "course-accounting": {
-        title: "Accounting",
-        description:
-          "Build your accounting knowledge from the foundation through practical understanding.",
-        modules: [
-          "Introduction to Accounting",
-          "Accounting Concepts and Principles",
-          "Double Entry",
-          "Books of Original Entry",
-          "Ledger Accounts",
-          "Trial Balance",
-          "Financial Statements",
-          "Adjustments",
-          "Analysis and Interpretation",
-          "Practical Accounting Applications"
-        ]
-      },
-
-      "course-economics": {
-        title: "Economics",
-        description:
-          "Understand economic ideas and how they apply to real-world decisions.",
-        modules: [
-          "Introduction to Economics",
-          "Demand and Supply",
-          "Market Structures",
-          "National Income",
-          "Inflation",
-          "Unemployment",
-          "Money and Banking",
-          "Fiscal Policy",
-          "Monetary Policy",
-          "Development Economics"
-        ]
-      },
-
-      "course-business": {
-        title: "Business Administration",
-        description:
-          "Understand organisations, management and practical business operations.",
-        modules: [
-          "Introduction to Business",
-          "Management",
-          "Planning",
-          "Organising",
-          "Leadership",
-          "Human Resources",
-          "Operations",
-          "Business Strategy",
-          "Decision Making",
-          "Business Ethics"
-        ]
-      },
-
-      "course-finance": {
-        title: "Finance",
-        description:
-          "Build financial literacy through budgeting, investment principles and risk. Connect each concept to the decisions people and organisations make.",
-        modules: [
-          "Introduction to Finance",
-          "Financial Management",
-          "Time Value of Money",
-          "Risk and Return",
-          "Investment Decisions",
-          "Working Capital",
-          "Capital Structure",
-          "Financial Analysis",
-          "Financial Planning",
-          "Practical Finance"
-        ]
-      },
-
-      "course-marketing": {
-        title: "Marketing",
-        description:
-          "Understand customers, markets, communication and marketing decisions.",
-        modules: [
-          "Introduction to Marketing",
-          "Customer Needs",
-          "Market Research",
-          "Segmentation",
-          "Targeting",
-          "Positioning",
-          "Marketing Mix",
-          "Digital Marketing",
-          "Customer Relationship",
-          "Marketing Strategy"
-        ]
-      },
-
-      "course-research": {
-        title: "Research Methodology",
-        description:
-          "Learn how to move from a research problem to a defensible research project.",
-        modules: [
-          "Understanding Research",
-          "Research Problems",
-          "Objectives and Questions",
-          "Literature Review",
-          "Research Design",
-          "Population and Sampling",
-          "Data Collection",
-          "Data Analysis",
-          "Results and Discussion",
-          "Research Reporting"
-        ]
-      }
-    };
-  const course = EXTRA_COURSES[state.screen] || courseMap[state.screen] || courseMap["course-accounting"];
-  state.selectedCourse = course;
-  return `
-      <main class="home">
-
-        ${commonNav()}
-
-        <section class="hero">
-
-          <div class="eyebrow">COURSE</div>
-
-          <h1>${esc(course.title)}</h1>
-
-          <p>${esc(course.description)}</p>
-
-        </section>
-
-        <section class="continue">
-
-          <div>
-            <div class="eyebrow">ROADMAP</div>
-
-            <h2>What you will learn</h2>
-
-            <p>
-              Explore the roadmap before deciding whether to unlock
-              the full learning experience.
-            </p>
-          </div>
-
-          <strong>${course.modules.length} modules</strong>
-
-        </section>
-
-        <section class="doors">
-
-          <h2>Learning Roadmap</h2>
-
-          <div class="grid">
-
-            ${course.modules.map((module, index) => `
-              <article>
-                <small>${String(index + 1).padStart(2, "0")}</small>
-                <h3>${esc(module)}</h3>
-                <p>
-                  Learn → Understand → Practise → Apply.
-                </p>
-              </article>
-            `).join("")}
-
-          </div>
-
-        </section>
-
-        ${course.preview ? `<section class="payment-preview"><div class="eyebrow">ROADMAP PREVIEW</div><h2>Explore the subject before committing.</h2><p>This roadmap is a guide to the topics ahead. Full lessons, assessments and paid access have not been published for this course.</p><button class="secondary" type="button" data-a="${facultyForScreen(state.screen) ? 'faculty-' + facultyForScreen(state.screen).id : 'courses'}">Return to faculty</button></section>` : `
-        <section class="payment-preview">
-
-          <div class="eyebrow">FULL ACCESS</div>
-
-          <h2>Unlock the complete ${esc(course.title)} learning journey.</h2>
-
-          <p>
-            Your one-time G WORLD access includes structured lessons,
-            practice, assessments, projects and certificate eligibility
-            after completion and review.
-          </p>
-
-          <div class="price" data-payment-price>${naira(paymentInfo().amount)}</div>
-
-          <small>ONE-TIME PAYMENT</small>
-
-          <button class="primary full" data-a="payment">
-            MAKE PAYMENT
-          </button>
-
-        </section>
-
-        `}
-
-        ${supportButton()}
-
-        <footer>
-          G WORLD · Discover What You Need to Know.
-        </footer>
-
-      </main>
-    `;
-}
-
-function renderTechSkills() {
-  return `
-      <main class="home">
-
-        ${commonNav()}
-
-        <section class="hero">
-          <div class="eyebrow">TECH SKILLS</div>
-
-          <h1>Build practical skills.</h1>
-
-          <p>
-            Learn technology skills through structured lessons,
-            practice and projects.
-          </p>
-        </section>
-
-        <section class="doors">
-
-          <h2>Skills</h2>
-
-          <div class="grid">
-
-            <article data-a="python-course">
-              <small>01</small>
-              <h3>Python</h3>
-              <p>
-                Learn Python from the foundation to practical projects.
-              </p>
-            </article>
-
-            <article data-a="excel-course">
-              <small>02</small>
-              <h3>Excel</h3>
-              <p>Explore formulas, organise datasets and build clear spreadsheets for everyday study and workplace tasks.</p>
-            </article>
-
-            <article>
-              <small>03</small>
-              <h3>SQL</h3>
-              <p>Discover how tables, queries and relationships help you retrieve and organise information.</p>
-            </article>
-
-            <article>
-              <small>04</small>
-              <h3>Data Analysis</h3>
-              <p>Explore how to clean, examine and interpret data, then communicate the story behind the numbers.</p>
-            </article>
-
-            <article>
-              <small>05</small>
-              <h3>Power BI</h3>
-              <p>Build useful data reports and dashboards.</p>
-            </article>
-
-            <article>
-              <small>06</small>
-              <h3>Web Development</h3>
-              <p>Understand how websites are built.</p>
-            </article>
-
-            <article>
-              <small>07</small>
-              <h3>JavaScript</h3>
-              <p>Build interactive web experiences.</p>
-            </article>
-
-            <article>
-              <small>08</small>
-              <h3>Git & GitHub</h3>
-              <p>Understand version control and collaboration.</p>
-            </article>
-
-          </div>
-
-        </section>
-
-        ${supportButton()}
-
-        <footer>
-          G WORLD · Discover What You Need to Know.
-        </footer>
-
-      </main>
-    `;
-}
-
-function renderExcelCourse() {
-  const topics = [
-    ['Getting started with Excel', 'Explore workbooks, worksheets, cells and the ribbon.'],
-    ['Entering and organising data', 'Enter, edit, copy and arrange information in a worksheet.'],
-    ['Formatting worksheets', 'Use number formats, alignment and cell styles to make data readable.'],
-    ['Formulas and cell references', 'Understand calculations and relative, absolute and mixed references.'],
-    ['Essential functions', 'Explore SUM, AVERAGE, COUNT, MIN and MAX.'],
-    ['Logical functions', 'Use IF, AND and OR to work with conditions.'],
-    ['Sorting, filtering and tables', 'Organise datasets and find the information you need.'],
-    ['Working with text and dates', 'Clean text and understand common date and time operations.'],
-    ['Lookup functions', 'Understand how XLOOKUP and VLOOKUP connect related data.'],
-    ['Charts and visualisation', 'Choose suitable charts and communicate patterns clearly.'],
-    ['PivotTables', 'Summarise datasets and explore trends across categories.'],
-    ['Practical spreadsheet projects', 'Plan a budget, a study tracker or a simple data report.']
-  ];
-  return `<main class="home">
-    ${commonNav()}
-    <section class="hero"><div class="eyebrow">TECH SKILLS · EXCEL</div><h1>Excel Topics</h1><p>Build spreadsheet confidence, from your first worksheet to useful data summaries.</p></section>
-    <section class="doors" aria-labelledby="excel-roadmap-heading"><div class="section-heading"><div><div class="eyebrow">COURSE ROADMAP</div><h2 id="excel-roadmap-heading">Your Excel learning roadmap</h2><p>Explore these topics in order. This is a topic preview; full lessons and exercises are not yet published.</p></div><span class="section-count">${topics.length} topics</span></div>
-    <div class="grid">${topics.map(([title, description], index) => `<article><small>${String(index + 1).padStart(2, '0')}</small><h3>${esc(title)}</h3><p>${esc(description)}</p></article>`).join('')}</div>
-    <button class="primary" type="button" data-a="tech-skills">Back to Tech Skills</button></section>
-    ${supportButton()}<footer>G WORLD · Discover What You Need to Know.</footer></main>`;
-}
-
-function renderPythonCourse() {
-  const lessons = [
-      "Introduction to Python",
-      "Python Basics",
-      "Variables",
-      "Data Types",
-      "Strings",
-      "Numbers & Operators",
-      "Input",
-      "Conditional Statements",
-      "Comparison & Logical Operators",
-      "Loops",
-      "Lists",
-      "Tuples",
-      "Dictionaries",
-      "Sets",
-      "Functions",
-      "Modules",
-      "Error Handling",
-      "File Handling",
-      "Object-Oriented Programming",
-      "Working with Libraries",
-      "Practical Python Projects"
-    ];
-  return `
-      <main class="home">
-
-        ${commonNav()}
-
-        <section class="hero">
-
-          <div class="eyebrow">TECH SKILLS · PYTHON</div>
-
-          <h1>Python Foundations</h1>
-
-          <p>
-            Know → Understand → Watch → Practise → Build → Verify.
-          </p>
-
-        </section>
-
-        <section class="continue">
-
-          <div>
-            <div class="eyebrow">ROADMAP</div>
-            <h2>21 lessons + practical projects</h2>
-            <p>
-              Work through Python one step at a time.
-            </p>
-          </div>
-
-          <button class="primary" data-a="payment">
-            UNLOCK FOR <span data-payment-price>${naira(paymentInfo().amount)}</span>
-          </button>
-
-        </section>
-
-        <section class="doors">
-
-          <h2>Python Roadmap</h2>
-
-          <div class="grid">
-
-            ${lessons.map((lesson, index) => `
-              <article
-                ${index === 0 ? 'data-a="python-intro"' : ""}
-              >
-                <small>${String(index + 1).padStart(2, "0")}</small>
-                <h3>${esc(lesson)}</h3>
-                <p>
-                  ${index === 0
-                    ? "Begin here."
-                    : "Available inside the complete learning journey."}
-                </p>
-              </article>
-            `).join("")}
-
-          </div>
-
-        </section>
-
-        ${supportButton()}
-
-        <footer>
-          G WORLD · Discover What You Need to Know.
-        </footer>
-
-      </main>
-    `;
-}
-
-function renderPythonIntro() {
-  return `
-      <main class="home">
-
-        ${commonNav()}
-
-        <section class="hero">
-
-          <div class="eyebrow">
-            PYTHON FOUNDATIONS · LESSON 1
-          </div>
-
-          <h1>Introduction to Python</h1>
-
-          <p>
-            Before writing code, understand what Python is,
-            where it is used and why people use it.
-          </p>
-
-        </section>
-
-        <section class="continue">
-
-          <div>
-
-            <div class="eyebrow">KNOW</div>
-
-            <h2>What is Python?</h2>
-
-            <p>
-              Python is a programming language used to give instructions
-              to computers in a readable and practical way.
-            </p>
-
-            <p>
-              It is used in automation, data analysis, research,
-              artificial intelligence, software development and many
-              other areas.
-            </p>
-
-          </div>
-
-        </section>
-
-        <section class="doors">
-
-          <h2>Understand Before You Practise</h2>
-
-          <div class="grid">
-
-            <article>
-              <small>01</small>
-              <h3>Python is a language</h3>
-              <p>
-                Programmers use Python to communicate instructions
-                to computers.
-              </p>
-            </article>
-
-            <article>
-              <small>02</small>
-              <h3>Python is readable</h3>
-              <p>
-                Its syntax is designed to be relatively easy to read.
-              </p>
-            </article>
-
-            <article>
-              <small>03</small>
-              <h3>Python can build things</h3>
-              <p>
-                Python can be used to automate tasks, analyse data
-                and build useful programs.
-              </p>
-            </article>
-
-          </div>
-
-        </section>
-
-        <section class="video-card">
-
-          <div class="eyebrow">WATCH</div>
-
-          <h2>Focused lesson video</h2>
-
-          <div class="video-frame">
-            <iframe
-              src="https://www.youtube.com/embed/cQT33yu9pY8"
-              title="Python Variables lesson"
-              loading="lazy"
-              allow="accelerometer; autoplay; clipboard-write;
-              encrypted-media; gyroscope; picture-in-picture"
-              allowfullscreen>
-            </iframe>
-          </div>
-
-          <small>
-            Video opens inside G WORLD. A longer video can be provided
-            separately under Learn More.
-          </small>
-
-        </section>
-
-        <section class="continue">
-
-          <div>
-            <div class="eyebrow">PRACTICE</div>
-
-            <h2>Ready to check your understanding?</h2>
-
-            <p>
-              Take the first practice question.
-            </p>
-          </div>
-
-          <button class="primary" data-a="python-practice">
-            CONTINUE
-          </button>
-
-        </section>
-
-        ${supportButton()}
-
-        <footer>
-          G WORLD · Discover What You Need to Know.
-        </footer>
-
-      </main>
-    `;
-}
-
-function renderPythonPractice() {
-  return `
-      <main class="home">
-
-        ${commonNav()}
-
-        <section class="hero">
-
-          <div class="eyebrow">
-            PYTHON · CHECK YOUR UNDERSTANDING
-          </div>
-
-          <h1>Let's see what you understand.</h1>
-
-          <p>
-            There is no pressure. Think carefully and choose the answer
-            that best fits what you learned.
-          </p>
-
-        </section>
-
-        <section class="continue">
-
-          <div>
-
-            <div class="eyebrow">QUESTION 1</div>
-
-            <h2>What is Python?</h2>
-
-            <p>
-              Choose the answer that best explains Python.
-            </p>
-
-          </div>
-
-        </section>
-
-        <section class="doors">
-
-          <div class="grid">
-
-            <article data-a="python-answer-wrong">
-              <h3>A</h3>
-              <p>A type of computer hardware.</p>
-            </article>
-
-            <article data-a="python-answer-correct">
-              <h3>B</h3>
-              <p>
-                A programming language used to give instructions
-                to a computer.
-              </p>
-            </article>
-
-            <article data-a="python-answer-wrong">
-              <h3>C</h3>
-              <p>A social media platform.</p>
-            </article>
-
-            <article data-a="python-answer-wrong">
-              <h3>D</h3>
-              <p>An operating system.</p>
-            </article>
-
-          </div>
-
-        </section>
-
-        ${supportButton()}
-
-        <footer>
-          G WORLD · Discover What You Need to Know.
-        </footer>
-
-      </main>
-    `;
-}
-
-function renderAiTech() {
-  return `
-      <main class="home">
-
-        ${commonNav()}
-
-        <section class="hero">
-
-          <div class="eyebrow">AI & TECHNOLOGY</div>
-
-          <h1>What is happening now?</h1>
-
-          <p>
-            Understand the tools and ideas shaping technology. Explore practical uses, research and responsible ways to bring AI into your learning.
-          </p>
-
-        </section>
-
-        <section class="continue">
-
-          <div>
-            <div class="eyebrow">NEW UPDATES</div>
-            <h2>Latest reviewed information</h2>
-            <p>
-              New approved information appears here first.
-            </p>
-          </div>
-
-          <span class="status-pill">UPDATED REGULARLY</span>
-
-        </section>
-
-        <section class="doors">
-
-          <h2>Existing Information</h2>
-
-          <div class="grid">
-
-            <article>
-              <small>01</small>
-              <h3>AI Tools</h3>
-              <p>Explore what AI tools can do, where they fall short and how to evaluate their outputs responsibly.</p>
-            </article>
-
-            <article>
-              <small>02</small>
-              <h3>AI Research</h3>
-              <p>Learn to interpret new findings, examine the evidence and distinguish a promising result from an established application.</p>
-            </article>
-
-            <article>
-              <small>03</small>
-              <h3>Technology</h3>
-              <p>Understand how emerging technologies affect learning and work, including questions of privacy, access and responsible use.</p>
-            </article>
-
-          </div>
-
-        </section>
-
-        ${supportButton()}
-
-        <footer>
-          G WORLD · Discover What You Need to Know.
-        </footer>
 
       </main>
     `;
@@ -3656,6 +2989,9 @@ function adminNav() {
 
 document.addEventListener("click", async event => {
 
+  /* The learning workspace owns its own delegated interactions. */
+  if (state.screen.startsWith('ws-') && handleWorkspaceEvent(event)) return;
+
   const target = event.target.closest("[data-a], [data-copy], [data-course-combination]");
 
   if (!target) return;
@@ -3717,6 +3053,7 @@ document.addEventListener("click", async event => {
 
   if (action === "logout") {
     clearSession();
+    resetWorkspaceRecord();
     state.history = [];
     state.screen = "entry";
     render();
@@ -3732,32 +3069,11 @@ document.addEventListener("click", async event => {
     return;
   }
 
-  if (action === 'filter-faculty') {
-    const grid = app.querySelector('#home-faculty-grid');
-    if (grid) {
-      grid.innerHTML = facultyCards(target.dataset.filter);
-      app.querySelectorAll('.faculty-filters button').forEach(button => button.setAttribute('aria-pressed', String(button === target)));
-    }
-    return;
-  }
-  if (action.startsWith('faculty-') && FACULTIES.some(faculty => action === `faculty-${faculty.id}`)) {
-    goTo(action);
-    return;
-  }
+  /* Learning workspace areas (2027 pathways, video classroom, mentors, laboratory…). */
+  if (openWorkspace(action)) return;
 
-  if (action === "courses") {
-    goTo("courses");
-    return;
-  }
-
-  if (action === "tech-skills") {
-    goTo("tech-skills");
-    return;
-  }
-
-  if (action === "ai-tech") {
-    goTo("ai-tech");
-    return;
+  if (action.startsWith('path-')) {
+    if (openPathway(action.slice(5))) return;
   }
 
   if (action === "jamb") {
@@ -3790,44 +3106,6 @@ document.addEventListener("click", async event => {
     return;
   }
 
-  if (action === "excel-course") {
-    goTo("excel-course");
-    return;
-  }
-
-  if (action === "python-course") {
-    goTo("python-course");
-    return;
-  }
-
-  if (action === "python-intro") {
-    goTo("python-intro");
-    return;
-  }
-
-  if (action === "python-practice") {
-    goTo("python-practice");
-    return;
-  }
-
-  if (action === "python-answer-correct") {
-    showToast(
-      "Correct. Python is a programming language used to give instructions to a computer."
-    );
-    return;
-  }
-
-  if (action === "python-answer-wrong") {
-    showToast(
-      "Not quite. Python is a programming language used to give instructions to a computer."
-    );
-    return;
-  }
-
-  if (action.startsWith("course-")) {
-    goTo(action);
-    return;
-  }
 
   if (action === "jamb-information") {
     goTo("jamb-information");
@@ -4223,6 +3501,7 @@ document.addEventListener("submit", async event => {
         state.screen = "admin-gate";
       } else {
         state.screen = "home";
+        loadWorkspaceRecord({ quiet: true });
       }
 
       render();
@@ -4380,7 +3659,17 @@ document.addEventListener("submit", async event => {
   }
 });
 
+/* Workspace field handling: checkbox steps, search filters and the quiz form. */
+document.addEventListener("change", event => {
+  if (state.screen.startsWith('ws-')) handleWorkspaceEvent(event);
+});
+
+document.addEventListener("submit", event => {
+  if (state.screen.startsWith('ws-')) handleWorkspaceEvent(event);
+});
+
 document.addEventListener("input", event => {
+  if (state.screen.startsWith('ws-') && handleWorkspaceEvent(event)) return;
 
   if (event.target.id !== "course-search") return;
 
@@ -4436,6 +3725,7 @@ function startIntro() {
     }
     state.screen = state.member ? "home" : "entry";
     render();
+    if (state.member) loadWorkspaceRecord({ quiet: true });
   }, 2800);
 }
 

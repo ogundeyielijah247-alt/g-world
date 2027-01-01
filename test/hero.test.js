@@ -4,7 +4,7 @@ import { AUTOPLAY_MS, homeSlider, wrapIndex } from '../src/hero.js';
 test('restored hero has three local slides and original destinations', () => {
   const html = homeSlider();
   assert.equal((html.match(/data-slide="/g) || []).length, 3);
-  for (const action of ['courses', 'tech-skills', 'jamb']) assert.ok(html.includes(`data-a="${action}"`));
+  for (const action of ['paths', 'labs', 'jamb']) assert.ok(html.includes(`data-a="${action}"`));
   assert.ok(html.includes('Discover what you need to know.'));
   assert.equal((html.match(/aria-hidden="false"/g) || []).length, 1);
   assert.equal((html.match(/aria-current="true"/g) || []).length, 1);

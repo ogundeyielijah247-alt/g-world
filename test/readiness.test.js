@@ -12,11 +12,13 @@ test('readiness checks each authentication table without retrieving members', as
   const DB = { prepare(sql) { queries.push(sql); return { all: async () => ({ results: [] }) }; } };
   const response = await worker.fetch(request(), { DB });
   assert.equal(response.status, 200);
-  assert.equal(queries.length, 6);
+  assert.equal(queries.length, 8);
   assert.ok(queries.every(sql => sql.endsWith('LIMIT 0')));
   assert.ok(queries[0].includes('password_hash, password_salt'));
   assert.ok(queries.some(sql => sql.includes('FROM audit_events')));
   assert.ok(queries.some(sql => sql.includes('FROM payments')));
+  assert.ok(queries.some(sql => sql.includes('FROM learner_records')));
+  assert.ok(queries.some(sql => sql.includes('FROM learner_certificates')));
   assert.deepEqual(await response.json(), { ok: true, service: 'G WORLD account service' });
 });
 test('readiness returns a generic 503 without leaking schema errors', async () => {
