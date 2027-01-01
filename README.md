@@ -1,4 +1,4 @@
-# G WORLD — Phase 1 Foundation + Live Registration
+# G WORLD — Learning Workspace + Live Registration
 
 G WORLD keeps the approved entrance and registration flow. Registration goes
 through the G WORLD API and D1 database, and members now authenticate with a
@@ -12,9 +12,63 @@ real password + server-side session before any private data is returned.
 4. Permanent G WORLD ID generation (crypto-random)
 5. Member record saved in D1 (atomically, with profile + audit rows)
 6. Digital member card with a real verification QR
-7. Enter G WORLD
+7. Enter G WORLD, with the learning workspace one click from the home page
 
 Returning members sign in with **email or registered phone number + password**. Email is optional during registration; members who leave it blank can return using their phone number. Nigerian local and +234 phone formats are supported. The login API accepts `{ identifier, password }` and remains compatible with `{ email, password }`.
+
+## 2027 learning workspace
+
+The learning curriculum is now the 2027 professional pathway set migrated from
+the supplied *Course-Based Mentor Directory* file. The three-faculty catalogue and
+the standalone Excel/Python/AI course screens it replaced are retired; the home
+page, account flow, JAMB sections, academic resources, project writer, support,
+payment and administration are unchanged.
+
+Twenty-two pathways (A–U) run from Data Analytics and Financial Analysis to
+Cybersecurity, Cloud, No-Code Automation and Blockchain, carrying 254 modules,
+eight lesson blueprints per pathway and lesson-level knowledge checks. Beside them
+the workspace holds:
+
+| Section | Content |
+| --- | --- |
+| Learning paths | Pathway curriculum, module pages, eight lessons each, mastery checks |
+| Video classroom | 22 provider course libraries tied to the written modules, plus capstones |
+| Mentor directory | 68 identified practitioners grouped by pathway, public channels only |
+| Quiz centre | Professional knowledge assessment with explanations |
+| Practical laboratory | 8 portfolio projects with staged guides and downloadable starter data |
+| AI toolkit | 8 tools, each with an eight-lesson practical course and assessment |
+| Knowledge library | 42 curated external resources with usage guides |
+| Career office | Three employment pathways, practical lessons and weekly routines |
+| 2027 roadmap | Month-by-month positioning plan |
+| My progress | Per-pathway progress, weekly hours, certificates |
+
+Content modules live in `src/academy/` (`pathways.js`, `mentors.js`, `media.js`,
+`practice.js`, `career.js`, `datasets.js`). Rendering is in `academy/views.js`,
+routing, shell and interaction handling in `academy/workspace.js`, and the shared
+learning record in `academy/context.js`. Styling is `src/workspace.css`, expressed
+with the G WORLD colour tokens so both themes keep working.
+
+Branding stays G WORLD: workshop copy, certificates and navigation use the G WORLD
+name and palette rather than the source file's "The Academy" identity.
+
+### Learning record API
+
+Progress is stored against the signed-in member, so it follows them between
+devices. One JSON document per member plus a permanent certificate register:
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/learning/state` | The member's learning record (module completion, quiz best, saved answers, laboratory notes, career notes) |
+| `PUT /api/learning/state` | Save the bounded record (200 kB limit, keys and types normalised server-side) |
+| `GET /api/learning/certificates` | Certificates issued to the member |
+| `POST /api/learning/certificate` | Issue the certificate for a completed pathway; the identifier is generated server-side and issued once |
+
+Tables `learner_records` and `learner_certificates` are added by
+`schema/migrations/003_learning_workspace.sql` (also appended to `schema/schema.sql`
+and covered by `/api/ready`). The browser keeps a local mirror so a dropped
+connection never loses the answer a learner just wrote; the API remains the source
+of truth and the mirror is replaced on load. The learning record requires a signed-in
+session but is not payment-gated.
 
 ## Architecture
 
@@ -41,6 +95,12 @@ For an **existing** database created before the auth/billing update:
 
 ```bash
 npx wrangler d1 execute g-world --remote --file=schema/migrations/001_auth_billing.sql
+```
+
+For a database created before the learning workspace update:
+
+```bash
+npx wrangler d1 execute g-world --remote --file=schema/migrations/003_learning_workspace.sql
 ```
 
 ## 2. Deploy the API
@@ -187,7 +247,7 @@ before showing the member homepage.
 The shared header follows the reference composition: G WORLD branding on the
 left, compact central navigation and theme/account actions on the right. Active
 sections remain highlighted on their child pages. Member routes are Home,
-Faculties, Tech Skills, JAMB, Resources and Support; admin screens use the same
+Learning paths, Mentors, JAMB, Resources and Support; admin screens use the same
 header with their own administration links. Below 1000 px, links collapse into
 an accessible menu with expanded state, Escape dismissal (returning focus to
 the toggle), outside-click dismissal and close-on-navigation. Theme and logout
@@ -210,27 +270,27 @@ Images are illustrative and AI-generated (see
 `public/assets/welcome/README.md`). The layout stacks on mobile and uses the
 existing black/blue and light theme tokens. Other pages and the hero are unchanged.
 
-### Faculty directory and reference-inspired homepage sections
+### Pathway showcase and reference-inspired homepage sections
 
-The Courses destination now opens a directory of exactly three faculties:
-Faculty of Management Science, Faculty of Art and Faculty of Science. The
-Management Science faculty retains the six original accounting, economics,
-business, finance, marketing and research roadmaps. Art and Science each have
-two introductory roadmap previews. These previews explicitly state that full
-lessons/assessments are unpublished and do not offer a payment button. Catalog
-metadata and preview topics are in `src/catalogue.js`.
+The three-faculty directory was retired when the 2027 pathways arrived. The home
+page now introduces six flagship pathways (Data Analytics, Financial Analysis,
+Development Intelligence & MEAL, Project Management, AI & Automation, Digital
+Marketing & Growth) from `src/academy/pathways.js`, each card opening the pathway
+inside the learning workspace, with a "View all 22 pathways" action beside it.
+The workspace is where the full curriculum, video classroom, mentor directory,
+laboratory, AI toolkit, library, career office and progress records live.
 
-The homepage adds a subject-highlight band, filterable faculty cards, a learning
-invitation, access-comparison cards, study-principle cards, a learning-resource
-layout and a multi-column support footer. Sections use the reference layout but
-keep the black/blue palette. The reference's signup form becomes a useful
+The homepage keeps its subject-highlight band, learning invitation,
+access-comparison cards, study-principle cards, learning-resource layout and
+multi-column support footer. The subject band now points at the four workspace
+areas that replaced the old Tech Skills screens: video classroom, mentor
+directory, practical laboratory and AI toolkit. Sections use the reference layout
+but keep the black/blue palette. The reference's signup form becomes a useful
 signed-in learner checklist; its testimonials become clearly named study
-principles (no fabricated endorsements). Pricing reflects free previews and the
-existing one-time payment setting, not fictional subscriptions. Resource cards
-open existing Python, study-guidance and project-writing screens; no dated news
-or student ratings are invented. Existing learning areas remain accessible.
-Footer and faculty links are real SPA actions. No backend faculty enrolment,
-new registration workflow or course publication is introduced.
+principles (no fabricated endorsements). Pricing reflects free exploration and the
+existing one-time payment setting, not fictional subscriptions. Footer and
+pathway links are real SPA actions. Payment remains reachable from the access card
+and from the workspace sidebar. No new registration workflow is introduced.
 
 ### Subpage design system
 

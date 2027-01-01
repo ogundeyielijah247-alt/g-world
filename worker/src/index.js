@@ -187,6 +187,62 @@ function json(data, status, request, env, sessionToken, clearCookie = false) {
   });
 }
 
+
+/* =========================================================
+   Learning workspace helpers
+   ========================================================= */
+
+const LEARNING_RECORD_LIMIT = 200000;
+const LEARNING_OBJECT_KEYS = [
+  "lessonAnswers", "lessonQuiz", "videoCompleted", "videoProjectCompleted", "aiLessonQuiz",
+  "aiPractice", "labSteps", "labChecks", "labReflections", "careerWork",
+  "careerRoutineDone", "careerRoutineWork", "certificates",
+];
+const LEARNING_MAX_KEYS = 4000;
+
+function parseLearningRecord(payload) {
+  try {
+    const parsed = JSON.parse(payload || "{}");
+    return normaliseLearningRecord(parsed) || normaliseLearningRecord({});
+  } catch {
+    return normaliseLearningRecord({});
+  }
+}
+
+/** Server-side shape check: the workspace sends one small, flat learning record. */
+export function normaliseLearningRecord(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = {
+    completed: Array.isArray(value.completed)
+      ? value.completed.filter(item => typeof item === "string").slice(0, LEARNING_MAX_KEYS)
+      : [],
+    quizBest: clampLearningNumber(value.quizBest, 0, 100),
+    weeklyHours: clampLearningNumber(value.weeklyHours, 0, 80),
+    notes: typeof value.notes === "string" ? value.notes.slice(0, 4000) : "",
+    certificateName: typeof value.certificateName === "string" ? value.certificateName.slice(0, 90).trim() : "",
+  };
+  for (const key of LEARNING_OBJECT_KEYS) {
+    const source = value[key];
+    const target = {};
+    if (source && typeof source === "object" && !Array.isArray(source)) {
+      for (const [entryKey, entryValue] of Object.entries(source).slice(0, LEARNING_MAX_KEYS)) {
+        if (typeof entryKey !== "string" || entryKey.length > 160) continue;
+        if (entryValue === null || ["string", "number", "boolean"].includes(typeof entryValue)) {
+          target[entryKey] = typeof entryValue === "string" ? entryValue.slice(0, 8000) : entryValue;
+        }
+      }
+    }
+    record[key] = target;
+  }
+  return record;
+}
+
+function clampLearningNumber(value, min, max) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return 0;
+  return Math.min(max, Math.max(min, Math.round(number)));
+}
+
 /* =========================================================
    Sessions
    ========================================================= */
@@ -514,6 +570,8 @@ export default {
           member_profiles: "member_id",
           audit_events: "member_id, event_type, metadata_json",
           payments: "member_id, status",
+          learner_records: "member_id, payload, updated_at",
+          learner_certificates: "member_id, pathway, certificate_id, issued_at",
         };
         for (const [table, columns] of Object.entries(checks)) {
           await env.DB.prepare(`SELECT ${columns} FROM ${table} LIMIT 0`).all();
@@ -784,6 +842,163 @@ export default {
       if (auth.error) return json({ ok: false, error: auth.error }, auth.status, request, env);
       const access = await hasActiveAccess(env, auth.memberId);
       return json(memberPayload(auth.member, { access, isAdmin: auth.admin }), 200, request, env);
+    }
+
+    /* ---------- Learning workspace: record + certificates ---------- */
+
+    /* The learning record is one JSON document per member: module completion, quiz
+       results, saved answers, laboratory notes, career notes and name preferences. */
+    if (url.pathname === "/api/learning/state" && request.method === "GET") {
+      const auth = await requireAuth(request, env);
+      if (auth.error) return json({ ok: false, error: auth.error }, auth.status, request, env);
+      try {
+        const row = await env.DB.prepare(
+          "SELECT payload, updated_at FROM learner_records WHERE member_id = ?1 LIMIT 1"
+        )
+          .bind(auth.memberId)
+          .first();
+        return json(
+          { ok: true, record: parseLearningRecord(row?.payload), updatedAt: row?.updated_at || null },
+          200,
+          request,
+          env
+        );
+      } catch (error) {
+        console.error("Learning record read error", error);
+        return json({ ok: false, error: "Your learning record is not available yet." }, 503, request, env);
+      }
+    }
+
+    if (url.pathname === "/api/learning/state" && request.method === "PUT") {
+      const auth = await requireAuth(request, env);
+      if (auth.error) return json({ ok: false, error: auth.error }, auth.status, request, env);
+
+      let body;
+      try {
+        body = await request.json();
+        if (!body || typeof body !== "object" || Array.isArray(body)) {
+          return json({ ok: false, error: "Invalid request." }, 400, request, env);
+        }
+      } catch {
+        return json({ ok: false, error: "Invalid request." }, 400, request, env);
+      }
+
+      const record = normaliseLearningRecord(body.record);
+      if (!record) {
+        return json({ ok: false, error: "Invalid learning record." }, 400, request, env);
+      }
+      const payload = JSON.stringify(record);
+      if (payload.length > LEARNING_RECORD_LIMIT) {
+        return json({ ok: false, error: "This learning record is too large to save." }, 413, request, env);
+      }
+
+      try {
+        await env.DB.prepare(
+          `INSERT INTO learner_records (member_id, payload, updated_at)
+           VALUES (?1, ?2, ?3)
+           ON CONFLICT(member_id) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at`
+        )
+          .bind(auth.memberId, payload, new Date().toISOString())
+          .run();
+        return json({ ok: true, savedAt: new Date().toISOString() }, 200, request, env);
+      } catch (error) {
+        console.error("Learning record write error", error);
+        return json({ ok: false, error: "Your learning record could not be saved." }, 503, request, env);
+      }
+    }
+
+    if (url.pathname === "/api/learning/certificates" && request.method === "GET") {
+      const auth = await requireAuth(request, env);
+      if (auth.error) return json({ ok: false, error: auth.error }, auth.status, request, env);
+      try {
+        const { results } = await env.DB.prepare(
+          `SELECT pathway, pathway_name, learner_name, certificate_id, issued_at
+             FROM learner_certificates
+            WHERE member_id = ?1
+            ORDER BY issued_at DESC, id DESC`
+        )
+          .bind(auth.memberId)
+          .all();
+        return json(
+          {
+            ok: true,
+            certificates: (results || []).map(row => ({
+              pathway: row.pathway,
+              pathwayName: row.pathway_name,
+              name: row.learner_name,
+              certificate_id: row.certificate_id,
+              issued_at: row.issued_at,
+            })),
+          },
+          200,
+          request,
+          env
+        );
+      } catch (error) {
+        console.error("Certificate read error", error);
+        return json({ ok: false, error: "Certificates are not available yet." }, 503, request, env);
+      }
+    }
+
+    /* Certificates are issued server-side so the identifier is durable and unique.
+       Completion is verified in the workspace; the API keeps the permanent record. */
+    if (url.pathname === "/api/learning/certificate" && request.method === "POST") {
+      const auth = await requireAuth(request, env);
+      if (auth.error) return json({ ok: false, error: auth.error }, auth.status, request, env);
+
+      let body;
+      try {
+        body = await request.json();
+        if (!body || typeof body !== "object" || Array.isArray(body)) {
+          return json({ ok: false, error: "Invalid request." }, 400, request, env);
+        }
+      } catch {
+        return json({ ok: false, error: "Invalid request." }, 400, request, env);
+      }
+
+      const pathway = clean(body.pathway, 40).toLowerCase();
+      const pathwayName = clean(body.pathwayName, 120);
+      const learnerName = clean(body.name, 90);
+      if (!pathway || !pathwayName || !learnerName) {
+        return json({ ok: false, error: "A pathway and learner name are required." }, 400, request, env);
+      }
+
+      try {
+        const existing = await env.DB.prepare(
+          "SELECT certificate_id, issued_at FROM learner_certificates WHERE member_id = ?1 AND pathway = ?2 LIMIT 1"
+        )
+          .bind(auth.memberId, pathway)
+          .first();
+        if (existing) {
+          return json(
+            {
+              ok: true,
+              certificate: { id: existing.certificate_id, issued_at: existing.issued_at, pathway, name: learnerName },
+            },
+            200,
+            request,
+            env
+          );
+        }
+
+        const certificateId = `GW-${pathway.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8)}-${new Date().getFullYear()}-${randomHex(3).toUpperCase()}`;
+        const issuedAt = new Date().toISOString();
+        await env.DB.prepare(
+          `INSERT INTO learner_certificates (member_id, pathway, pathway_name, learner_name, certificate_id, issued_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6)`
+        )
+          .bind(auth.memberId, pathway, pathwayName, learnerName, certificateId, issuedAt)
+          .run();
+        return json(
+          { ok: true, certificate: { id: certificateId, issued_at: issuedAt, pathway, name: learnerName } },
+          201,
+          request,
+          env
+        );
+      } catch (error) {
+        console.error("Certificate issue error", error);
+        return json({ ok: false, error: "The certificate could not be issued." }, 500, request, env);
+      }
     }
 
     /* ---------- Auth: support message ---------- */

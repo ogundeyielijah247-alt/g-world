@@ -29,6 +29,9 @@ export function sectionIcon(value = '') {
   if (/python/.test(value)) return 'python';
   if (/javascript/.test(value)) return 'javascript';
   if (/html|css|web/.test(value)) return 'web';
+  if (/labs|laboratory|practice|portfolio/.test(value)) return 'spark';
+  if (/mentor|video classroom|library/.test(value)) return 'cap';
+  if (/paths|pathway|learning paths/.test(value)) return 'compass';
   if (/tech-skills|sql|git|data|power bi/.test(value)) return 'code';
   if (/ai-tech|technology|ai tools|ai research/.test(value)) return 'spark';
   if (/jamb|academic|syllabus|cbt/.test(value)) return 'cap';
