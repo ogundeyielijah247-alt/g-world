@@ -1,0 +1,38 @@
+name: verify
+
+# Mirrors what Cloudflare Workers Builds runs, so a mismatch between
+# package.json and package-lock.json fails here instead of in production.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # Fails with EUSAGE if the lockfile does not match package.json.
+      # This is the exact step that broke the Workers build.
+      - name: Install from lockfile
+        run: npm ci
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Workspace DOM smoke test
+        run: npm run test:dom
+
+      - name: Production build
+        run: npm run build
+
+      - name: Validate Worker bundle and bindings
+        run: npx wrangler deploy --dry-run --outdir=.wrangler/dry-run

@@ -198,22 +198,51 @@ Admin API routes require an **admin session**, obtained via
 ## 7. Tests
 
 ```bash
-npm test   # node --test — covers validation, escaping, IDs and password hashing
+npm test        # node --test — API, content, routing and rendering suites
+npm run test:dom  # builds the app and drives it in jsdom end to end
 ```
+
+`test:dom` needs the `jsdom` dev dependency; it skips with a message when the
+package is absent rather than failing.
+
+`.github/workflows/verify.yml` runs `npm ci`, both test suites, `npm run build`
+and `wrangler deploy --dry-run` on every pull request and on `main`. Cloudflare
+Workers Builds runs the same `npm ci` step, so a stale lockfile fails in the pull
+request instead of blocking a production deploy.
+
+### Dependencies and the lockfile
+
+`npm ci` refuses to install when `package-lock.json` does not match
+`package.json`. Never edit dependency fields in `package.json` by hand; use the
+CLI so the lockfile is rewritten with it:
+
+```bash
+npm install jsdom --save-dev     # adds the dependency AND updates the lockfile
+npm install --package-lock-only  # refreshes only the lockfile
+npm ci                           # the check Workers Builds performs
+```
+
+Commit `package-lock.json` with the change. `engines.npm` and a `packageManager`
+range are ignored by Workers Builds; the lockfile is what matters.
 
 ## 8. Production deploy checklist
 
-1. Apply schema (fresh: `schema/schema.sql`; existing DB: run both files in
-   `schema/migrations/` in order).
+1. Apply schema (fresh: `schema/schema.sql`; existing DB: run every file in
+   `schema/migrations/` in order). The learning workspace needs
+   `003_learning_workspace.sql` — without it `/api/learning/*` returns 503 and
+   `/api/ready` reports the service as not ready (it probes those tables).
 2. `npm run build && npx wrangler deploy` (root `wrangler.toml` — single
-   origin, SPA + API together).
+   origin, SPA + API together). Cloudflare Workers Builds runs `npm ci`, so the
+   committed `package-lock.json` must match `package.json`.
 3. Set production vars/secrets:
    - `ALLOWED_ORIGINS = "https://your-g-world-domain"`
    - `ENVIRONMENT = "production"`
    - `npx wrangler secret put ADMIN_ACCESS_CODE` (and/or create `admin_users` rows)
 4. Enable **Cloudflare Rate Limiting** rules on `/api/register`,
    `/api/member-login`, `/api/admin/verify` and `/verify/*`.
-5. Smoke: register → card QR → scan `/verify` on a phone → login →
+5. Smoke: `/api/ready` returns 200 (it probes eight tables) → register → card QR → scan
+   `/verify` on a phone → login → open Learning paths → save an answer and
+   reload to confirm it synced →
    send support message → submit payment → admin approve → confirm
    `access: true` on `/api/payment/status`.
 6. Payment details can then be changed from **Admin → Settings** (stored in
