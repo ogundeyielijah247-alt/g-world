@@ -34,13 +34,19 @@ the workspace holds:
 | Learning paths | Pathway curriculum, module pages, eight lessons each, mastery checks |
 | Video classroom | 22 provider course libraries tied to the written modules, plus capstones |
 | Mentor directory | 68 identified practitioners grouped by pathway, public channels only |
-| Quiz centre | Professional knowledge assessment with explanations |
+| G World community | Community hub: verified practitioners, the support desk, weekly accountability, study-group rules and the pathway circles (the quiz centre now opens from My progress) |
 | Practical laboratory | 8 portfolio projects with staged guides and downloadable starter data |
 | AI toolkit | 8 tools, each with an eight-lesson practical course and assessment |
 | Knowledge library | 42 curated external resources with usage guides |
 | Career office | Three employment pathways, practical lessons and weekly routines |
 | 2027 roadmap | Month-by-month positioning plan |
 | My progress | Per-pathway progress, weekly hours, certificates |
+
+The learning-path sidebar covers the workspace, professional growth and a help/account
+group (academic resources, project writer, course access and payment, support). JAMB
+preparation lives on the home page only: it is deliberately absent from the workspace
+sidebar, and the home page keeps its JAMB hero, cards and footer link exactly as they
+were.
 
 Content modules live in `src/academy/` (`pathways.js`, `mentors.js`, `media.js`,
 `practice.js`, `career.js`, `datasets.js`). Rendering is in `academy/views.js`,
@@ -352,6 +358,50 @@ principles (no fabricated endorsements). Pricing reflects free exploration and t
 existing one-time payment setting, not fictional subscriptions. Footer and
 pathway links are real SPA actions. Payment remains reachable from the access card
 and from the workspace sidebar. No new registration workflow is introduced.
+
+### Shared footer
+
+`homeFooter()` in `src/home-sections.js` is the only footer. The render pass in
+`src/main.js` (`applySharedFooter`) removes any older page-level footer and appends
+that one component to every member page — subpages, JAMB, resources, support,
+payments and each workspace screen (where it sits in the content column, not inside
+the article padding). Pre-login flows (splash, entry, onboarding, sign-in) and the
+printable member card keep their own composition. Adding a link to the footer once
+therefore updates it everywhere.
+
+### Workspace sidebar
+
+The navigation is collapsible, on both layouts, from the same toggle in the top bar:
+
+- Desktop — the toggle (or the ✕ inside the sidebar) collapses the column to zero
+  width, the content reflows into the space, and the preference is remembered in
+  `localStorage` across navigation and reloads.
+- Mobile (≤720 px) — the sidebar is a drawer with a scrim. It closes when the
+  navigation is used, when the content is tapped, when the scrim is clicked and on
+  `Escape`; interacting inside it does not close it. Background scrolling is locked
+  while it is open (`body:has(.ws-sidebar.open)`), so there is no scroll bleed.
+- The toggle always exists — never mobile-only — and reports `aria-expanded` plus
+  `aria-controls`.
+
+### Theme tokens
+
+`src/style.css` declares every colour, surface and shadow once, for dark and light,
+at the top of the file: brand, text, surfaces, borders, elevation
+(`--g-shadow-xs…lg`, `--g-focus-ring`), the logo plate, the footer band, overlays and
+semantic text colours. Components consume tokens; `src/workspace.css` re-expresses
+the migrated workspace through the same set. `test/theme.test.js` enforces it:
+
+- every colour token is declared for both themes
+- no rule outside the documented fixed palettes (dark hero stage, splash, printed
+  certificate, member card) hardcodes a colour
+- every `box-shadow` comes from the elevation scale
+- the token pairs that carry text meet 7:1 (body), 4.5:1 (secondary/muted, footer,
+  links, errors) and 3:1 (accent icons) in both themes
+- the logo plate stays dark and distinct from the page surface
+
+The logo itself is untouched: a compact dark plate (padding, 12 px radius, hairline
+border) sits behind the same `/assets/gworld-icon.png` in the header, the footer and
+the workspace sidebar.
 
 ### Subpage design system
 

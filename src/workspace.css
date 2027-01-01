@@ -14,13 +14,12 @@
   --gold: #e9b75b;
   --navy: var(--g-panel-soft);
   --navy2: var(--g-border);
-  --shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  --shadow: var(--g-shadow-sm);
   --r: 18px;
 }
 
 html[data-theme="light"] {
   --teal2: rgba(29, 155, 240, 0.1);
-  --shadow: 0 12px 32px rgba(21, 43, 64, 0.08);
 }
 
 /* ---------------- shell ---------------- */
@@ -31,9 +30,24 @@ html[data-theme="light"] {
   min-height: 100vh;
   background: var(--g-bg);
   color: var(--g-text);
+  transition: grid-template-columns 0.24s ease;
+}
+
+/* Collapsed on desktop: the navigation column leaves the grid, the content keeps
+   its width so nothing overlaps or scrolls sideways. */
+.ws-layout.sidebar-collapsed { grid-template-columns: 0 minmax(0, 1fr); }
+.ws-layout.sidebar-collapsed .ws-sidebar {
+  padding-inline: 0;
+  border-right: 0;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  overflow: hidden;
 }
 
 .ws-sidebar {
+  min-width: 0;
+  transition: opacity 0.18s ease, padding 0.2s ease;
   position: sticky;
   top: 0;
   align-self: start;
@@ -47,24 +61,54 @@ html[data-theme="light"] {
   background: var(--g-panel);
 }
 
+.ws-sidebar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .ws-brand {
   display: flex;
   align-items: center;
   gap: 11px;
-  padding: 0 6px 6px;
+  padding: 0 0 6px 6px;
+  min-width: 0;
 }
 
-.ws-brandmark {
+.ws-sideclose {
+  flex-shrink: 0;
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
-  background: var(--g-accent);
-  color: #fff;
-  font-weight: 800;
-  font-size: 19px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--g-border);
+  border-radius: 9px;
+  background: var(--g-panel-soft);
+  color: var(--g-muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.2s, border-color 0.2s, background 0.2s;
 }
+
+.ws-sideclose:hover,
+.ws-sideclose:focus-visible { color: var(--g-text); border-color: var(--g-accent); }
+
+/* Mobile scrim: visible only while the drawer is open (sibling of the aside). */
+.ws-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 38;
+  background: var(--g-overlay);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s ease;
+  border: 0;
+}
+
+.ws-brandicon { width: 40px; height: 40px; border-radius: 12px; flex-shrink: 0; }
 
 .ws-brand strong {
   display: block;
@@ -157,7 +201,10 @@ html[data-theme="light"] {
 
 .ws-motto { color: var(--g-muted); font-size: 10px; line-height: 1.5; letter-spacing: 0.06em; }
 
-.ws-main { min-width: 0; display: flex; flex-direction: column; }
+.ws-sidebar { grid-column: 1; }
+
+/* Column 2 is explicit so the fixed-position scrim can never shift the content. */
+.ws-main { grid-column: 2; min-width: 0; display: flex; flex-direction: column; }
 
 .ws-topbar {
   position: sticky;
@@ -198,7 +245,8 @@ html[data-theme="light"] {
   font-size: 13px;
 }
 
-.ws-menu { display: none; }
+.ws-menu { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; min-height: 40px; font-size: 16px; line-height: 1; }
+.ws-menu[aria-expanded="true"] { border-color: var(--g-accent); color: var(--g-accent); }
 
 .ws-content {
   width: 100%;
@@ -267,7 +315,7 @@ html[data-theme="light"] {
   border-radius: 11px;
   border: 1px solid transparent;
   background: var(--g-accent);
-  color: #fff;
+  color: var(--g-on-accent);
   font-size: 13.5px;
   font-weight: 700;
   cursor: pointer;
@@ -784,7 +832,7 @@ textarea.field { line-height: 1.65; resize: vertical; }
   display: grid;
   place-items: center;
   padding: 20px;
-  background: rgba(8, 20, 32, 0.68);
+  background: var(--g-overlay);
   backdrop-filter: blur(5px);
 }
 
@@ -798,7 +846,7 @@ textarea.field { line-height: 1.65; resize: vertical; }
   border: 1px solid var(--g-border);
   border-radius: 22px;
   padding: 30px 24px;
-  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--g-shadow-lg);
 }
 
 .ws-celebration-mark { font-size: 44px; color: var(--gold); line-height: 1; margin-bottom: 6px; }
@@ -829,12 +877,23 @@ textarea.field { line-height: 1.65; resize: vertical; }
     inset: 0 auto 0 0;
     z-index: 40;
     width: 264px;
+    max-width: 88vw;
     transform: translateX(-100%);
     transition: transform 0.22s ease;
-    box-shadow: 20px 0 50px rgba(0, 0, 0, 0.4);
+    box-shadow: var(--g-shadow-lg);
   }
-  .ws-sidebar.open { transform: translateX(0); }
-  .ws-menu { display: inline-flex; }
+  .ws-sidebar.open { transform: translateX(0); box-shadow: 0 0 40px rgba(0, 0, 0, 0.35); }
+  .ws-sidebar.open ~ .ws-scrim { opacity: 1; pointer-events: auto; }
+  .ws-layout.sidebar-collapsed .ws-sidebar {
+    /* the desktop collapse does not apply to the mobile drawer */
+    padding-inline: 16px;
+    border-right: 1px solid var(--g-border);
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+  }
+  /* No background scrolling behind an open drawer. */
+  body:has(.ws-sidebar.open) { overflow: hidden; }
   .ws-pill { display: none; }
   .ws-topbar { padding: 10px 16px; }
   .ws-content { padding: 20px 16px 60px; }
@@ -848,4 +907,52 @@ textarea.field { line-height: 1.65; resize: vertical; }
 
 @media (prefers-reduced-motion: reduce) {
   .ws-sidebar, .btn, .pathcard { transition: none !important; }
+}
+
+/* ---------------- shared footer inside the workspace ---------------- */
+
+/* main.js appends the home-page footer to .ws-main so it spans the content
+   column rather than the padded article width. */
+.ws-main > .learning-footer {
+  margin-top: auto;
+  padding-inline: clamp(16px, 4vw, 40px);
+}
+
+.ws-main > .learning-footer .footer-support,
+.ws-main > .learning-footer .footer-columns,
+.ws-main > .learning-footer .footer-bottom { max-width: 1220px; }
+
+@media (max-width: 720px) {
+  .ws-main > .learning-footer { padding-inline: 16px; }
+  .ws-main > .learning-footer .footer-support { padding: 28px 0; }
+}
+
+/* ---------------- G World community ---------------- */
+
+.community-rules {
+  margin: 0;
+  padding-left: 22px;
+  display: grid;
+  gap: 12px;
+  color: var(--g-muted);
+  font-size: 13.5px;
+  line-height: 1.7;
+}
+
+.community-rules li::marker { color: var(--g-accent); font-weight: 700; }
+.community-rules b { color: var(--g-text); }
+
+.community-paths {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.community-paths .btn { white-space: normal; text-align: left; }
+
+.community-close .rowactions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+
+@media (max-width: 520px) {
+  .community-close .rowactions .btn { flex: 1 1 100%; }
 }

@@ -82,7 +82,12 @@ function createApp(startingRecord = {}) {
       window.AbortSignal = globalThis.AbortSignal;
       window.scrollTo = () => {};
       window.print = () => { state.printed = true; };
-      window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
+      window.matchMedia = query => ({
+        matches: /max-width/.test(query) ? Boolean(window.__narrow) : false,
+        media: query,
+        addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}
+      });
+      window.__narrow = false;
       window.URL.createObjectURL = () => 'blob:test';
       window.URL.revokeObjectURL = () => {};
       window.HTMLAnchorElement.prototype.click = function () {};
@@ -115,12 +120,28 @@ const { window, document, click, text } = app;
 
 await wait(3200); // splash + session restore
 check(document.querySelector('.home-slider'), 'the home page renders after session restore');
+const brand = document.querySelector('.site-nav .brand-icon');
+check(Boolean(brand), 'the header shows the G WORLD logo');
+check(brand.getAttribute('src') === '/assets/gworld-icon.png', 'the logo image itself is unchanged');
 check(text().includes('Twenty-two pathways'), 'the home page introduces the 2027 pathways');
 check(!text().includes('Faculty of'), 'the faculty catalogue is retired');
+check(document.querySelectorAll('article[data-a="jamb"]').length >= 1, 'the home page keeps its JAMB card');
+check(document.querySelector('.home footer, .home .learning-footer'), 'the home page keeps its footer');
+document.documentElement.dataset.theme = 'dark';
+const before = 'dark';
+// The header is re-rendered on each switch, so re-query the control every time.
+document.querySelector('.theme-toggle').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(40);
+check(document.documentElement.dataset.theme !== before, 'the home page theme toggle switches theme');
+check(Boolean(document.querySelector('.theme-toggle')), 'the toggle is still rendered after the switch');
+document.querySelector('.theme-toggle').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(40);
+check(document.documentElement.dataset.theme === before, 'the theme toggles back');
 
 click('.site-nav-link[data-a="paths"]');
 await wait(120);
 check(Boolean(document.querySelector('.ws-layout')), 'the workspace shell renders');
+check(Boolean(document.querySelector('#wsSidebar .ws-brandicon')), 'the workspace reuses the same logo asset');
 check(document.querySelectorAll('.course-list button').length === 22, 'all 22 pathways are listed');
 
 // Study a module, save an answer, grade a lesson quiz.
@@ -140,8 +161,19 @@ click('#submitLessonQuiz');
 await wait(60);
 check(document.querySelector('#lessonQuizResult').textContent.includes('Result'), 'lesson quizzes grade inline');
 
-// Quiz centre.
-click('.ws-nav-link[data-ws-nav="quiz"]');
+// G World community replaced the Quiz centre entry in the sidebar.
+click('.ws-nav-link[data-ws-nav="community"]');
+await wait(40);
+check(text().includes('G World community'), 'the community hub opens from the sidebar');
+check(document.querySelectorAll('.community-rules li').length === 5, 'community house rules are listed');
+check(document.querySelectorAll('.community-paths [data-path-open]').length === 22, 'every pathway is listed as a study group');
+check(!text().includes('JAMB preparation'), 'JAMB preparation is gone from the learning-path page');
+check(Boolean(document.querySelector('[data-ws-nav="quiz"]')) === false, 'quiz is not a sidebar destination');
+
+// Quiz centre is still reachable, from My progress.
+click('.ws-nav-link[data-ws-nav="progress"]');
+await wait(40);
+click('[data-ws="quiz"]');
 await wait(40);
 const quizForm = document.querySelector('#quizForm');
 check(Boolean(quizForm), 'the quiz centre renders a form');
@@ -150,6 +182,53 @@ quizForm.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: t
 await wait(900);
 check(document.querySelector('#quizResult').textContent.includes('100%'), 'the quiz centre scores answers');
 check(app.state.record.quizBest === 100, 'the best quiz score persists');
+
+
+// Theme switching works from inside the workspace too.
+const themeButton = document.querySelector('.ws-topbar [data-a="theme"]');
+check(Boolean(themeButton), 'the workspace exposes the theme toggle');
+const startingTheme = document.documentElement.dataset.theme;
+themeButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(30);
+check(document.documentElement.dataset.theme !== startingTheme, 'the theme toggles from the workspace');
+check(Boolean(document.querySelector('.ws-topbar [data-a="theme"]')), 'the toggle stays available after the switch');
+
+// Sidebar: collapses and reopens on a wide screen.
+click('[data-ws-menu]');
+await wait(30);
+check(document.querySelector('.ws-layout').classList.contains('sidebar-collapsed'), 'the desktop toggle collapses the sidebar');
+check(document.querySelector('[data-ws-menu]').getAttribute('aria-expanded') === 'false', 'the collapsed state is announced');
+check(document.querySelector('.ws-content'), 'the content area survives the collapse');
+click('[data-ws-menu]');
+await wait(30);
+check(!document.querySelector('.ws-layout').classList.contains('sidebar-collapsed'), 'the desktop toggle reopens the sidebar');
+
+// Sidebar: drawer, scrim and outside-tap dismissal on a narrow screen.
+window.__narrow = true;
+click('.ws-nav-link[data-ws-nav="labs"]');
+await wait(40);
+check(!document.querySelector('#wsSidebar').classList.contains('open'), 'navigating leaves the drawer closed');
+click('[data-ws-menu]');
+await wait(30);
+check(document.querySelector('#wsSidebar').classList.contains('open'), 'the menu button opens the drawer');
+check(document.querySelector('[data-ws-menu]').getAttribute('aria-expanded') === 'true', 'the open state is announced');
+const content = document.querySelector('.ws-content');
+content.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(30);
+check(!document.querySelector('#wsSidebar').classList.contains('open'), 'tapping the main content closes the drawer');
+click('[data-ws-menu]');
+await wait(30);
+const insideLink = document.querySelector('#wsSidebar .ws-navlabel');
+insideLink.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await wait(30);
+check(document.querySelector('#wsSidebar').classList.contains('open'), 'interacting inside the drawer keeps it open');
+window.__narrow = false;
+
+// The single shared footer follows the learner across pages.
+const footers = () => document.querySelectorAll('.learning-footer').length;
+check(footers() === 1, `the workspace shows exactly one shared footer (found ${footers()})`);
+check(Boolean(document.querySelector('.ws-main > .learning-footer')), 'the footer sits in the content column, not inside the article padding');
+check(document.querySelectorAll('.ws-sidebar footer').length === 0, 'the sidebar carries no second footer variant');
 
 // Mentor directory.
 click('.ws-nav-link[data-ws-nav="mentors"]');
@@ -223,7 +302,13 @@ await wait(40);
 check(Boolean(document.querySelector('.home-slider')), 'the learning home is reachable from the workspace');
 click('.site-nav-link[data-a="jamb"]');
 await wait(40);
-check(text().includes('JAMB'), 'JAMB is retained');
+check(text().includes('JAMB'), 'JAMB is retained on the home page');
+check(document.querySelectorAll('.learning-footer').length === 1, 'the JAMB page carries the shared footer');
+const legacyFooters = document.querySelectorAll('main > footer:not(.learning-footer)').length;
+check(legacyFooters === 0, 'no page-level footer variation is left behind');
+click('.site-nav-link[data-a="home"]');
+await wait(60);
+check(document.querySelectorAll('.learning-footer').length === 1, 'the home page keeps exactly one footer');
 check(app.state.failures.length === 0, `no runtime errors: ${app.state.failures.join(' | ')}`);
 console.log(JSON.stringify({ status: 'workspace DOM smoke test passed', api_routes: [...new Set(app.state.calls)].sort(), record_keys: Object.keys(app.state.record).sort() }, null, 1));
 
@@ -255,3 +340,6 @@ check(finished.state.failures.length === 0, `no runtime errors: ${finished.state
 console.log(JSON.stringify({ status: 'certificate DOM smoke test passed', api_routes: [...new Set(finished.state.calls)].sort() }, null, 1));
 
 fs.rmSync(outDir, { recursive: true, force: true });
+
+/* jsdom keeps app timers (sliders, toasts) alive; end the run explicitly. */
+process.exit(0);
