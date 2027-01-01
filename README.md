@@ -94,14 +94,25 @@ npx wrangler d1 execute g-world --remote --file=schema/schema.sql
 For an **existing** database created before the auth/billing update:
 
 ```bash
-npx wrangler d1 execute g-world --remote --file=schema/migrations/001_auth_billing.sql
+npx wrangler d1 execute DB --remote --file=schema/migrations/001_auth_billing.sql
 ```
 
 For a database created before the learning workspace update:
 
 ```bash
-npx wrangler d1 execute g-world --remote --file=schema/migrations/003_learning_workspace.sql
+npx wrangler d1 execute DB --remote --file=schema/migrations/003_learning_workspace.sql
 ```
+
+Use the binding name `DB`, not the account's database name. Wrangler resolves the
+binding from `wrangler.toml` to `database_id`, so the command works even though
+the dashboard entry is named `g-wold` (missing the `r`) while the config declares
+`database_name = "g-world"`. The deploy path is unaffected — bindings are applied
+by ID — but ad-hoc `d1 execute g-world ...` commands fail with "database not
+found" because they resolve by name.
+
+Migration `003_learning_workspace.sql` is idempotent (`CREATE TABLE IF NOT EXISTS`,
+`CREATE INDEX IF NOT EXISTS`), so it is safe to re-run. `001_auth_billing.sql` is
+not: it uses `ALTER TABLE ... ADD COLUMN` and only applies once per database.
 
 ## 2. Deploy the API
 
@@ -198,8 +209,9 @@ Admin API routes require an **admin session**, obtained via
 ## 7. Tests
 
 ```bash
-npm test        # node --test — API, content, routing and rendering suites
-npm run test:dom  # builds the app and drives it in jsdom end to end
+npm test           # node --test — API, content, routing and rendering suites
+npm run test:dom   # builds the app and drives it in jsdom end to end
+npm run check:deploy -- --base=<url>   # verifies a deployed environment
 ```
 
 `test:dom` needs the `jsdom` dev dependency; it skips with a message when the
@@ -240,13 +252,33 @@ range are ignored by Workers Builds; the lockfile is what matters.
    - `npx wrangler secret put ADMIN_ACCESS_CODE` (and/or create `admin_users` rows)
 4. Enable **Cloudflare Rate Limiting** rules on `/api/register`,
    `/api/member-login`, `/api/admin/verify` and `/verify/*`.
-5. Smoke: `/api/ready` returns 200 (it probes eight tables) → register → card QR → scan
+5. Verify the deployment (see below), then smoke: `/api/ready` returns 200 (it
+   probes eight tables) → register → card QR → scan
    `/verify` on a phone → login → open Learning paths → save an answer and
    reload to confirm it synced →
    send support message → submit payment → admin approve → confirm
    `access: true` on `/api/payment/status`.
 6. Payment details can then be changed from **Admin → Settings** (stored in
    the `settings` table) without code changes.
+
+### Verifying a deployment
+
+```bash
+npm run check:deploy -- --base=https://g-world.ogundeyielijah13.workers.dev
+```
+
+The script checks the things that have broken in production before, and names the
+fix when one fails:
+
+| Check | Failure means |
+| --- | --- |
+| `GET /api/ready` | 503 → a table is missing; run the pending migration |
+| `GET /api/learning/state`, `GET /api/learning/certificates`, `POST /api/learning/certificate` without a session | 401 → correct; 503 → learning tables missing; 404 → the deploy predates the workspace |
+| `GET /api/stats` | 200 with aggregate totals only |
+| `GET /` | 200 HTML with a hashed bundle; skipped when pointed at the API-only dev server |
+
+Exit code is `0` only when every check passes, so it can gate a release or a
+monitor. `--base` defaults to `http://127.0.0.1:8787` for the local stack.
 
 ## Frontend experience
 

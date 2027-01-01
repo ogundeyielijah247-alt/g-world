@@ -4,15 +4,16 @@
   "version": "0.2.0",
   "type": "module",
   "scripts": {
-    "dev": "node scripts/dev.mjs",
     "build": "vite build",
+    "check:auth": "node scripts/check-auth.mjs",
+    "check:deploy": "node scripts/check-deploy.mjs",
+    "db:local": "wrangler d1 execute g-world --local --config worker/wrangler.toml --file=schema/schema.sql",
+    "dev": "node scripts/dev.mjs",
+    "dev:api": "wrangler dev --config worker/wrangler.toml --ip 0.0.0.0 --port 8787",
+    "dev:frontend": "vite",
+    "dev:full": "node scripts/dev.mjs",
     "test": "node --test test/*.test.js",
     "test:browser": "playwright test",
-    "dev:api": "wrangler dev --config worker/wrangler.toml --ip 0.0.0.0 --port 8787",
-    "db:local": "wrangler d1 execute g-world --local --config worker/wrangler.toml --file=schema/schema.sql",
-    "dev:full": "node scripts/dev.mjs",
-    "check:auth": "node scripts/check-auth.mjs",
-    "dev:frontend": "vite",
     "test:dom": "node test/dom/workspace.smoke.mjs"
   },
   "dependencies": {
