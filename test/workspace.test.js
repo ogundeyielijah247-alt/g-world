@@ -29,10 +29,13 @@ test('the workspace shell carries navigation, breadcrumb and member identity', (
   assert.ok(html.includes('Ada Learner'));
   assert.ok(html.includes('GW-2027-TEST'));
   assert.ok(html.includes('id="main-content"'));
-  for (const page of ['dashboard', 'courses', 'videos', 'mentors', 'labs', 'ai', 'library', 'career', 'roadmap', 'progress', 'quiz']) {
+  for (const page of ['dashboard', 'courses', 'videos', 'mentors', 'community', 'labs', 'ai', 'library', 'career', 'roadmap', 'progress']) {
     assert.ok(html.includes(`data-ws-nav="${page}"`), `sidebar links ${page}`);
   }
-  assert.ok(html.includes('data-a="jamb"'), 'JAMB stays reachable from the workspace');
+  assert.ok(html.includes('G World community'), 'the community hub replaces the quiz entry');
+  assert.ok(!html.includes('data-ws-nav="quiz"'), 'quiz is no longer a sidebar destination');
+  assert.ok(!html.includes('data-a="jamb"'), 'JAMB preparation is not part of the learning-path page');
+  assert.ok(!/JAMB/i.test(html), 'no JAMB wording remains in the workspace shell');
   assert.ok(html.includes('data-a="payment"'), 'paid course access stays reachable');
   assert.ok(html.includes('data-a="academic"') && html.includes('data-a="project-writer"'));
   assert.ok(html.includes('data-a="logout"'));
@@ -43,6 +46,21 @@ test('row-highlighting follows the requested workspace section', () => {
   assert.ok(html.includes('data-ws-nav="mentors" aria-current="page"'));
   const library = workspaceShell('resourceGuide', workspacePage('resourceGuide').html, { member });
   assert.ok(library.includes('data-ws-nav="library" aria-current="page"'));
+});
+
+test('the sidebar can be collapsed and reopened on both layouts', () => {
+  const html = workspaceShell('courses', workspacePage('courses').html, { member });
+  assert.ok(html.includes('data-ws-menu'), 'a toggle is always available, not only on mobile');
+  assert.ok(html.includes('aria-controls="wsSidebar"'), 'the toggle is wired to the sidebar');
+  assert.ok(html.includes('aria-expanded='), 'the toggle exposes its state');
+  assert.ok(html.includes('data-ws-close'), 'a close control lives in the sidebar');
+  assert.ok(html.includes('class="ws-scrim"'), 'a scrim backs the mobile drawer');
+});
+
+test('quiz centre stays reachable after leaving the sidebar', () => {
+  const progress = workspacePage('progress').html;
+  assert.ok(progress.includes('data-ws="quiz"'), 'progress links to the quiz centre');
+  assert.equal(PAGES.quiz.label, 'Quiz centre');
 });
 
 test('home-page actions resolve to workspace screens', () => {

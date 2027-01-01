@@ -438,11 +438,29 @@ function render() {
   }
 }
 
+/** One footer everywhere: the homepage footer is the only footer implementation. */
+function sharedFooterHost(main) {
+  return main.classList.contains('ws-content') ? main.parentElement : main;
+}
+
+function applySharedFooter(main) {
+  if (!main) return;
+  // Pre-login flows and the printable member card keep their own composition.
+  if (['splash', 'entry', 'onboard', 'existing', 'card'].includes(state.screen)) return;
+  const host = sharedFooterHost(main);
+  if (!host) return;
+  // Retire the older page-level footers so only one footer design exists.
+  main.querySelectorAll(':scope > footer:not(.learning-footer)').forEach(footer => footer.remove());
+  if (host.querySelector(':scope > .learning-footer')) return;
+  host.insertAdjacentHTML('beforeend', homeFooter());
+}
+
 /** Shared visual enhancement only; account, learning and payment workflows stay intact. */
 function decorateLearningPages() {
   const main = app.querySelector('main');
   if (!main) return;
   main.id = 'main-content';
+  applySharedFooter(main);
   if (state.screen === 'splash' || state.screen.startsWith('ws-')) return;
   main.dataset.screen = state.screen;
   app.querySelectorAll('.form-error, .field-error').forEach((slot, i) => {

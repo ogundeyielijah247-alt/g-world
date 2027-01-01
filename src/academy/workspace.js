@@ -15,7 +15,7 @@ import {
   lessonQuizQuestions, mentorsPage, mentorCoursePage, mentorProfilePage, videosPage, videoPathPage,
   videoCoursePage, quizPage, labsPage, labDetailPage, aiPage, aiCoursePage, libraryPage, resourceRows,
   resourceGuidePage, careerPage, careerRoutinePage, careerTrackPage, careerLessonPage, roadmapPage,
-  progressPage
+  progressPage, communityPage
 } from './views.js';
 
 /* ------------------------------------------------------------------ *
@@ -34,6 +34,7 @@ export const PAGES = {
   mentorCourse: { label: 'Mentor directory / course', render: mentorCoursePage },
   mentorProfile: { label: 'Mentor directory / profile', render: mentorProfilePage },
   quiz: { label: 'Quiz centre', render: quizPage },
+  community: { label: 'G World community', render: communityPage },
   labs: { label: 'Practical laboratory', render: labsPage },
   labDetail: { label: 'Practical laboratory / project guide', render: labDetailPage },
   ai: { label: 'AI toolkit', render: aiPage },
@@ -55,7 +56,7 @@ const NAV_GROUPS = [
     ['courses', 'Learning paths', '▤'],
     ['videos', 'Video classroom', '▶'],
     ['mentors', 'Mentor directory', '♧'],
-    ['quiz', 'Quiz centre', '✓'],
+    ['community', 'G World community', '◎'],
     ['labs', 'Practical laboratory', '⚗'],
     ['ai', 'AI toolkit', '✧'],
     ['library', 'Knowledge library', '▣']
@@ -68,15 +69,11 @@ const NAV_GROUPS = [
 ];
 
 const SECONDARY_LINKS = [
-  ['jamb', 'JAMB preparation', '✎'],
   ['academic', 'Academic resources', '▤'],
   ['project-writer', 'Project writer', '✐'],
   ['payment', 'Course access & payment', '₦'],
   ['support', 'Support', '☏']
 ];
-
-const activeGroupFor = page =>
-  (NAV_GROUPS.find(([, entries]) => entries.some(([id]) => id === page)) || [])[0];
 
 const ACTION_PAGES = {
   learning: 'dashboard',
@@ -84,6 +81,7 @@ const ACTION_PAGES = {
   videos: 'videos',
   mentors: 'mentors',
   quiz: 'quiz',
+  community: 'community',
   labs: 'labs',
   ai: 'ai',
   library: 'library',
@@ -117,6 +115,73 @@ export function workspacePage(page) {
  * Shell
  * ------------------------------------------------------------------ */
 
+const SIDEBAR_KEY = 'gworld-workspace-sidebar';
+const narrowViewport = () => {
+  try { return window.matchMedia('(max-width: 720px)').matches; } catch { return false; }
+};
+const storedCollapsed = () => {
+  try { return localStorage.getItem(SIDEBAR_KEY) === 'collapsed'; } catch { return false; }
+};
+let desktopCollapsed = storedCollapsed();
+let drawerOpen = false;
+
+/** True when the navigation is currently visible for the active viewport. */
+function sidebarVisible() {
+  return narrowViewport() ? drawerOpen : !desktopCollapsed;
+}
+
+/** Open or close the navigation, on either layout. */
+function setSidebar(open) {
+  const layout = document.querySelector('.ws-layout');
+  const sidebar = document.getElementById('wsSidebar');
+  const toggle = document.querySelector('[data-ws-menu]');
+  if (narrowViewport()) {
+    drawerOpen = open;
+    sidebar?.classList.toggle('open', open);
+    layout?.classList.toggle('drawer-open', open);
+  } else {
+    desktopCollapsed = !open;
+    drawerOpen = false;
+    layout?.classList.toggle('sidebar-collapsed', desktopCollapsed);
+    try {
+      localStorage.setItem(SIDEBAR_KEY, desktopCollapsed ? 'collapsed' : 'expanded');
+    } catch { /* private mode: the layout still works for this session */ }
+  }
+  if (toggle) {
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.setAttribute('aria-label', open ? 'Hide workspace navigation' : 'Show workspace navigation');
+  }
+}
+
+/** Close the mobile drawer after navigating, leaving the desktop preference untouched. */
+function closeSidebar() {
+  drawerOpen = false;
+  document.getElementById('wsSidebar')?.classList.remove('open');
+  document.querySelector('.ws-layout')?.classList.remove('drawer-open');
+  document.querySelector('[data-ws-menu]')?.setAttribute('aria-expanded', String(narrowViewport() ? false : !desktopCollapsed));
+}
+
+/* Clicking, tapping or tabbing outside the drawer closes it. Interaction inside the
+   sidebar keeps it open unless it navigates (handled where navigation is dispatched).
+   Installed once, and only where a document exists (the modules are also unit-tested
+   outside a browser). */
+let dismissalBound = false;
+function bindSidebarDismissal() {
+  if (dismissalBound || typeof document === 'undefined') return;
+  dismissalBound = true;
+  document.addEventListener('click', event => {
+    if (!narrowViewport() || !drawerOpen) return;
+    if (event.target.closest('#wsSidebar, [data-ws-menu], .ws-topbar')) return;
+    closeSidebar();
+  }, true);
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !drawerOpen) return;
+    closeSidebar();
+    document.querySelector('[data-ws-menu]')?.focus();
+  });
+}
+bindSidebarDismissal();
+
 export function workspaceShell(page, body, context = {}) {
   const label = PAGES[page]?.label || 'Workspace';
   const member = context.member || {};
@@ -140,17 +205,22 @@ export function workspaceShell(page, body, context = {}) {
       </nav>
     </div>`).join('');
 
+  const open = sidebarVisible();
+
   return `
-  <div class="ws-layout">
+  <div class="ws-layout ${desktopCollapsed ? 'sidebar-collapsed' : ''}">
     <aside class="ws-sidebar" id="wsSidebar" aria-label="Learning workspace">
-      <div class="ws-brand">
-        <span class="ws-brandmark" aria-hidden="true">G</span>
-        <span><strong>G WORLD</strong><small>LEARNING WORKSPACE</small></span>
+      <div class="ws-sidebar-top">
+        <div class="ws-brand">
+          <img class="brand-icon ws-brandicon" src="/assets/gworld-icon.png" alt="" width="40" height="40">
+          <span><strong>G WORLD</strong><small>LEARNING WORKSPACE</small></span>
+        </div>
+        <button class="ws-sideclose" type="button" data-ws-close aria-label="Hide workspace navigation" title="Hide navigation">✕</button>
       </div>
       ${nav}
       <div class="ws-nav-group">
-        <div class="ws-navlabel">EXAM PREPARATION &amp; HELP</div>
-        <nav class="ws-nav" aria-label="Exam preparation and help">
+        <div class="ws-navlabel">HELP &amp; ACCOUNT</div>
+        <nav class="ws-nav" aria-label="Help and account">
           ${SECONDARY_LINKS.map(([action, text, glyph]) => `<button type="button" class="ws-nav-link" data-a="${action}"><span class="ws-ico" aria-hidden="true">${glyph}</span>${text}</button>`).join('')}
         </nav>
       </div>
@@ -163,10 +233,11 @@ export function workspaceShell(page, body, context = {}) {
         <small class="ws-motto">Competence over certificates<br>Learn · Practise · Apply · Master</small>
       </div>
     </aside>
+    <div class="ws-scrim" data-ws-close aria-hidden="true"></div>
     <div class="ws-main">
       <header class="ws-topbar">
         <div class="ws-topbar-left">
-          <button class="btn ghost small ws-menu" type="button" data-ws-menu aria-label="Open workspace navigation" aria-controls="wsSidebar" aria-expanded="false">☰</button>
+          <button class="btn ghost small ws-menu" type="button" data-ws-menu aria-label="${open ? 'Hide' : 'Show'} workspace navigation" aria-controls="wsSidebar" aria-expanded="${open}">☰</button>
           <div class="ws-crumb">Workspace / ${esc(label)}</div>
         </div>
         <div class="ws-topbar-right">
@@ -179,6 +250,7 @@ export function workspaceShell(page, body, context = {}) {
     </div>
   </div>`;
 }
+
 
 /* ------------------------------------------------------------------ *
  * Member-bound persistence
@@ -323,14 +395,16 @@ const currentVideoLibrary = () => videoLibrary[sel.videoPath] || videoLibrary[pa
 
 function handleClick(event) {
   const target = event.target.closest(
-    '[data-ws], [data-ws-nav], [data-ws-menu], [data-path-open], [data-path], [data-open], [data-study-module], [data-lesson], [data-open-lab], [data-resource], [data-mentor-path], [data-open-mentor], [data-mentor-person], [data-video-path], [data-video-course], [data-career-track], [data-career-module], [data-career-routine], [data-ai-course], [data-ai-lesson], [data-copy-prompt], [data-issue-cert], button[id], [data-labstep], [data-labcheck]'
+    '[data-ws], [data-ws-nav], [data-ws-menu], [data-ws-close], [data-path-open], [data-path], [data-open], [data-study-module], [data-lesson], [data-open-lab], [data-resource], [data-mentor-path], [data-open-mentor], [data-mentor-person], [data-video-path], [data-video-course], [data-career-track], [data-career-module], [data-career-routine], [data-ai-course], [data-ai-lesson], [data-copy-prompt], [data-issue-cert], button[id], [data-labstep], [data-labcheck]'
   );
   if (!target) return false;
 
   if (target.hasAttribute('data-ws-menu')) {
-    const sidebar = document.getElementById('wsSidebar');
-    const opened = sidebar?.classList.toggle('open');
-    target.setAttribute('aria-expanded', String(Boolean(opened)));
+    setSidebar(!sidebarVisible());
+    return true;
+  }
+  if (target.hasAttribute('data-ws-close')) {
+    setSidebar(false);
     return true;
   }
   if (target.dataset.wsNav) {
@@ -563,12 +637,6 @@ function handleSubmit(event) {
 /* ------------------------------------------------------------------ *
  * Handler helpers
  * ------------------------------------------------------------------ */
-
-function closeSidebar() {
-  const sidebar = document.getElementById('wsSidebar');
-  sidebar?.classList.remove('open');
-  document.querySelector('[data-ws-menu]')?.setAttribute('aria-expanded', 'false');
-}
 
 function saveStudyAnswer() {
   const field = document.getElementById('studyAnswer');

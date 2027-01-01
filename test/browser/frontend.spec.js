@@ -250,6 +250,70 @@ test('the home page showcases the 2027 pathways and opens the workspace curricul
   await expect(page.locator('.course-list button')).toHaveCount(22);
 });
 
+test('the workspace sidebar collapses and reopens on a desktop layout', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await openHome(page);
+  await page.locator('.site-nav-link[data-a="paths"]').click();
+  const sidebar = page.locator('#wsSidebar');
+  const toggle = page.locator('.ws-menu');
+  await expect(sidebar).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+  await toggle.click();
+  await expect(page.locator('.ws-layout')).toHaveClass(/sidebar-collapsed/);
+  await expect(sidebar).toBeHidden();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  // The content still reaches the full width without horizontal scrolling.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+  await toggle.click();
+  await expect(page.locator('.ws-layout')).not.toHaveClass(/sidebar-collapsed/);
+  await expect(sidebar).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+  // The preference survives navigation.
+  await toggle.click();
+  await page.locator('.site-nav-link[data-a="home"]').click();
+  await page.locator('.site-nav-link[data-a="paths"]').click();
+  await expect(page.locator('.ws-layout')).toHaveClass(/sidebar-collapsed/);
+});
+
+test('the sidebar closes when the mobile content is tapped, not when the drawer is used', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await openHome(page);
+  await page.locator('.site-nav-link[data-a="paths"]').click();
+  const sidebar = page.locator('#wsSidebar');
+  await expect(sidebar).not.toHaveClass(/open/);
+  await page.locator('.ws-menu').click();
+  await expect(sidebar).toHaveClass(/open/);
+  // Interacting inside the drawer keeps it open.
+  await sidebar.locator('.ws-brand').click();
+  await expect(sidebar).toHaveClass(/open/);
+  // Tapping the content closes it.
+  await page.locator('.ws-content h1').first().click();
+  await expect(sidebar).not.toHaveClass(/open/);
+  // Navigation closes it too.
+  await page.locator('.ws-menu').click();
+  await page.locator('.ws-nav-link[data-ws-nav="mentors"]').click();
+  await expect(sidebar).not.toHaveClass(/open/);
+  await expect(page.getByRole('heading', { name: 'Mentors by course' })).toBeVisible();
+});
+
+test('every page carries the single shared footer', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await openHome(page);
+  await expect(page.locator('.learning-footer')).toHaveCount(1);
+  for (const screen of ['jamb', 'support', 'payment']) {
+    await page.locator(`.site-nav-link[data-a="${screen}"], [data-a="${screen}"]`).first().click();
+    await expect(page.locator('.learning-footer')).toHaveCount(1);
+    await expect(page.locator('main > footer:not(.learning-footer)')).toHaveCount(0);
+  }
+  await page.locator('.site-nav-link[data-a="paths"]').click();
+  await expect(page.locator('.ws-main > .learning-footer')).toHaveCount(1);
+});
+
 test('a learner can study a module, save an answer and be scored by a lesson quiz', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await openHome(page);
@@ -292,7 +356,7 @@ test('every workspace section opens, stays responsive and returns to the home pa
     ['dashboard', 'Build expertise that creates opportunities.'],
     ['videos', 'Video classroom'],
     ['mentors', 'Mentors by course'],
-    ['quiz', 'Quiz centre'],
+    ['community', 'G World community'],
     ['labs', 'Practical laboratory'],
     ['ai', 'AI toolkit'],
     ['library', 'Knowledge library'],
@@ -305,6 +369,14 @@ test('every workspace section opens, stays responsive and returns to the home pa
     await expect(page.getByRole('heading', { name: heading, exact: false }).first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
+  // The community hub replaced Quiz centre in the sidebar; no JAMB entry remains.
+  await expect(page.locator('.ws-nav-link[data-a="jamb"]')).toHaveCount(0);
+  await expect(page.locator('.ws-nav-link[data-ws-nav="quiz"]')).toHaveCount(0);
+  // The sidebar toggles on a narrow screen and closes when the content is tapped.
+  await page.locator('.ws-menu').click();
+  await expect(page.locator('#wsSidebar')).toHaveClass(/open/);
+  await page.locator('.ws-content h1').first().tap();
+  await expect(page.locator('#wsSidebar')).not.toHaveClass(/open/);
   await page.locator('.ws-menu').click();
   await page.locator('.ws-foot-link[data-a="home"]').click();
   await expect(page.locator('.home-slider')).toBeVisible();
