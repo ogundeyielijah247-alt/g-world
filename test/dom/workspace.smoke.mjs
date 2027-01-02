@@ -2,7 +2,7 @@
    Builds the app, then drives it in a real DOM (jsdom) against a stubbed API:
    home → workspace → pathway → module → lesson → quiz → mentors → laboratory →
    video classroom → AI toolkit → library search → career office → roadmap →
-   home → JAMB, plus the certificate register flow.
+   home → JAMB, plus the paused certificate-issuance boundary.
 
    Run with `npm run test:dom` (needs the jsdom dev dependency). */
 
@@ -312,32 +312,29 @@ check(document.querySelectorAll('.learning-footer').length === 1, 'the home page
 check(app.state.failures.length === 0, `no runtime errors: ${app.state.failures.join(' | ')}`);
 console.log(JSON.stringify({ status: 'workspace DOM smoke test passed', api_routes: [...new Set(app.state.calls)].sort(), record_keys: Object.keys(app.state.record).sort() }, null, 1));
 
-/* Phase 2 — a completed pathway issues and prints its certificate. */
+/* Phase 2 — browser-owned completion cannot issue a certificate. */
 const finished = createApp({
   completed: MODULES,
   videoCompleted: VIDEOS,
   videoProjectCompleted: { data: true },
   quizBest: 80,
+  certificates: { data: { id: 'LOCAL-FAKE', name: 'Ada Learner', date: '2027-01-01' } },
 });
 await wait(3200);
 finished.click('.site-nav-link[data-a="paths"]');
 await wait(200);
 finished.click('[data-path="data"]');
 await wait(60);
-check(finished.text().includes('Course completed'), 'a completed pathway offers its certificate');
-finished.click('[data-issue-cert="data"]');
-await wait(80);
-finished.document.querySelector('#certificateName').value = 'Ada Learner';
-finished.click('#createCertificate');
-await wait(400);
-check(finished.state.certificateIssued, 'the API issues the certificate');
-check(Boolean(finished.document.querySelector('.certificate-sheet')), 'the certificate sheet renders');
-check(finished.text().includes('GW-DATA-2027-ABCDEF'), 'the certificate shows the server identifier');
-check(finished.text().includes('not an accredited'), 'the certificate keeps its honesty statement');
-finished.click('#printCertificate');
-check(finished.state.printed === true, 'the certificate can be printed');
+check(finished.text().includes('Certificate issuance is paused'), 'completion explains why certificate issuance is unavailable');
+check(!finished.document.querySelector('[data-issue-cert="data"]'), 'a completed pathway has no issue-certificate action');
+check(!finished.state.certificateIssued, 'the browser does not issue a certificate through the API');
+check(!finished.state.calls.includes('POST /api/learning/certificate'), 'no certificate issuance request is sent');
+finished.click('.ws-nav-link[data-ws-nav="progress"]');
+await wait(60);
+check(!finished.text().includes('LOCAL-FAKE'), 'a certificate in the local mirror is not displayed');
+check(!finished.text().includes('Generate certificate'), 'progress has no client-side issuance control');
 check(finished.state.failures.length === 0, `no runtime errors: ${finished.state.failures.join(' | ')}`);
-console.log(JSON.stringify({ status: 'certificate DOM smoke test passed', api_routes: [...new Set(finished.state.calls)].sort() }, null, 1));
+console.log(JSON.stringify({ status: 'paused certificate DOM smoke test passed', api_routes: [...new Set(finished.state.calls)].sort() }, null, 1));
 
 fs.rmSync(outDir, { recursive: true, force: true });
 

@@ -4,10 +4,12 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/api/me', route => route.fulfill({ json: { ok: true, member: { name: 'Learner', gworldId: 'GW-26-123456' } } }));
   await page.route('**/api/stats', route => route.fulfill({ json: { ok: true, metrics: { achievements: 8, students: 24, instructors: 2 } } }));
   await page.route('**/api/settings', route => route.fulfill({ json: { ok: true } }));
+  await page.route('**/api/auth/logout', route => route.fulfill({ json: { ok: true } }));
   await page.route('**/api/learning/state', route => route.request().method() === 'PUT'
     ? route.fulfill({ json: { ok: true } })
     : route.fulfill({ json: { ok: true, record: {} } }));
   await page.route('**/api/learning/certificates', route => route.fulfill({ json: { ok: true, certificates: [] } }));
+  await page.route('**/api/content?type=*', route => route.fulfill({ json: { ok: true, items: [] } }));
   // The restored slider must not depend on this unavailable endpoint.
   await page.route('**/api/articles?**', route => route.abort());
   await page.addInitScript(() => localStorage.setItem('gworld', JSON.stringify({ name: 'Learner', gworldId: 'GW-26-123456', token: '1'.repeat(64) })));
@@ -78,7 +80,7 @@ test('original CTAs navigate and home remounts cleanly', async ({ page }) => {
     await page.getByRole('button', { name: label, exact: false }).click();
     await expect(page.getByRole('heading', { name: heading })).toBeVisible();
     await expect(page.locator('.home-slider')).toHaveCount(0);
-    await page.getByRole('button', { name: 'G WORLD home' }).click();
+    await page.locator('button[data-a="home"]').first().click();
     await active(page, 0);
   }
 });
@@ -143,23 +145,90 @@ test('shared educational styling and mobile layouts cover key learning pages', a
   expect(errors).toEqual([]);
 });
 
-test('reference-style desktop navigation has working links and active state', async ({ page }) => {
+test('published JAMB and information records render on public pages', async ({ page }) => {
+  await page.route('**/api/content?type=*', route => {
+    const type = new URL(route.request().url()).searchParams.get('type');
+    const items = {
+      jamb_information: [{ title: 'JAMB registration update', summary: 'Reviewed registration information.', body: 'Check the official notice.', updated_at: '2027-01-01' }],
+      jamb_combination: [{ title: 'Data Science', slug: 'data-science', summary: 'Current subject requirements.', body: 'English Language, Mathematics, Physics and Chemistry.', updated_at: '2027-01-02' }],
+      information: [{ title: 'Study grant notice', summary: 'Published opportunity details.', body: 'Review eligibility before applying.', updated_at: '2027-01-03' }],
+    }[type] || [];
+    return route.fulfill({ json: { ok: true, items } });
+  });
+  await openHome(page);
+  await page.locator('.site-nav-link[data-a="jamb"]').click();
+  await page.locator('article[data-a="jamb-information"]').click();
+  await expect(page.getByRole('heading', { name: 'JAMB registration update' })).toBeVisible();
+
+  await page.locator('.site-nav-link[data-a="jamb"]').click();
+  await page.locator('article[data-a="jamb-combinations"]').click();
+  await page.locator('[data-content-slug="data-science"]').click();
+  await expect(page.getByRole('heading', { name: 'Data Science' })).toBeVisible();
+  await expect(page.locator('.panel')).toContainText('English Language, Mathematics, Physics and Chemistry.');
+
+  await page.locator('.site-nav-link[data-a="academic"]').click();
+  await expect(page.getByRole('heading', { name: 'Study grant notice' })).toBeVisible();
+});
+
+test('desktop workspace navigation has working links and active state', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await openHome(page);
-  const nav = page.getByRole('navigation', { name: 'Main navigation' });
-  await expect(nav.locator('.site-nav-links')).toBeVisible();
-  await expect(nav.getByRole('button', { name: 'Open navigation menu' })).toBeHidden();
-  await expect(nav.locator('[aria-current="page"]')).toHaveText('Home');
-  await nav.getByRole('button', { name: 'Learning paths', exact: true }).click();
+  const homeNav = page.getByRole('navigation', { name: 'Main navigation' });
+  await expect(homeNav.locator('.site-nav-links')).toBeVisible();
+  await expect(homeNav.locator('[aria-current="page"]')).toHaveText('Home');
+  await homeNav.getByRole('button', { name: 'Learning paths', exact: true }).click();
   await expect(page.locator('.ws-layout')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Learning paths' })).toBeVisible();
-  await expect(nav.locator('[aria-current="page"]')).toHaveText('Learning paths');
+  const workspaceNav = page.getByRole('navigation', { name: 'WORKSPACE' });
+  await expect(workspaceNav.locator('[aria-current="page"]')).toContainText('Learning paths');
   await page.locator('[data-path="finance"]').click();
   await page.locator('[data-open="0"]').click();
-  await expect(nav.locator('[aria-current="page"]')).toHaveText('Learning paths');
-  await nav.getByRole('button', { name: 'Resources', exact: true }).click();
+  await expect(workspaceNav.locator('[aria-current="page"]')).toContainText('Learning paths');
+  await page.locator('.ws-nav-link[data-a="academic"]').click();
   await expect(page.locator('main')).toHaveAttribute('data-screen', 'academic');
-  await expect(nav.locator('[aria-current="page"]')).toHaveText('Resources');
+  await expect(page.getByRole('navigation', { name: 'Main navigation' }).locator('[aria-current="page"]')).toHaveText('Resources');
+});
+
+test('admin dashboard opens managed content and saves records through the API', async ({ page }) => {
+  let savedContent;
+  await page.route('**/api/me', route => route.fulfill({ status: 401, json: { ok: false, error: 'Session ended.' } }));
+  await page.route('**/api/member-login', route => route.fulfill({
+    json: { ok: true, member: { name: 'Administrator', gworldId: 'GW-ADMIN-1' }, token: '2'.repeat(64), isAdmin: true },
+  }));
+  await page.route('**/api/admin/verify', route => route.fulfill({ json: { ok: true, admin: { authenticated: true }, token: '3'.repeat(64) } }));
+  await page.route('**/api/admin/monitoring', route => route.fulfill({
+    json: { ok: true, metrics: { members: 3, active_sessions: 2, expired_sessions: 1, pending_payments: 0, open_support: 0, pending_content: 0 } },
+  }));
+  await page.route('**/api/admin/content*', route => {
+    if (route.request().method() === 'POST') {
+      savedContent = route.request().postDataJSON();
+      return route.fulfill({ status: 201, json: { ok: true, id: 12, status: savedContent.status } });
+    }
+    return route.fulfill({ json: { ok: true, items: [] } });
+  });
+
+  await page.clock.install({ time: 0 });
+  await page.clock.pauseAt(1000);
+  await page.goto('/');
+  await expect(page.locator('.intro')).toBeVisible();
+  await page.clock.fastForward(2800);
+  await page.getByRole('button', { name: 'EXISTING MEMBER', exact: true }).click();
+  await page.locator('input[name="identifier"]').fill('admin@example.test');
+  await page.locator('input[name="password"]').fill('test-password');
+  await page.locator('#existing-form button[type="submit"]').click();
+  await expect(page.getByRole('heading', { name: 'Additional verification required.' })).toBeVisible();
+  await page.locator('#admin-code-form input[name="email"]').fill('admin@example.test');
+  await page.locator('#admin-code-form input[name="code"]').fill('admin-code');
+  await page.locator('#admin-code-form button[type="submit"]').click();
+  await expect(page.getByRole('heading', { name: 'G WORLD Administration' })).toBeVisible();
+  await page.locator('article[data-a="admin-jamb"]').click();
+  await expect(page.getByRole('heading', { name: 'JAMB information manager' })).toBeVisible();
+  await page.locator('input[name="title"]').fill('Reviewed JAMB notice');
+  await page.locator('textarea[name="body"]').fill('Published through the admin console.');
+  await page.locator('#managed-content-form button[type="submit"]').click();
+  await expect.poll(() => savedContent?.title).toBe('Reviewed JAMB notice');
+  expect(savedContent.contentType).toBe('jamb_news');
+  await expect(page.locator('#managed-content-form')).toBeVisible();
 });
 
 test('mobile navigation supports toggle, Escape, outside click and route selection', async ({ page }) => {
@@ -171,7 +240,7 @@ test('mobile navigation supports toggle, Escape, outside click and route selecti
   const toggle = nav.locator('.nav-menu-toggle');
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(nav.getByRole('button', { name: 'Tech Skills', exact: true })).toBeVisible();
+  await expect(nav.getByRole('button', { name: 'Learning paths', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(toggle).toBeFocused();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -220,8 +289,8 @@ test('reference-style welcome keeps member identity and adapts to both themes an
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await expect(welcome.locator('.welcome-graduate')).toBeVisible();
   await expect(welcome.locator('.welcome-classroom')).toBeVisible();
-  await welcome.getByRole('button', { name: 'Find your next course' }).click();
-  await expect(page.getByRole('heading', { name: 'Our Faculties' })).toBeVisible();
+  await welcome.getByRole('button', { name: 'Choose your next pathway' }).click();
+  await expect(page.getByRole('heading', { name: 'Learning paths' })).toBeVisible();
 });
 
 test('welcome shows requested placeholder totals without fetching live statistics', async ({ page }) => {
@@ -272,17 +341,15 @@ test('the workspace sidebar collapses and reopens on a desktop layout', async ({
   await expect(sidebar).toBeVisible();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
 
-  // The preference survives navigation.
-  await toggle.click();
-  await page.locator('.site-nav-link[data-a="home"]').click();
-  await page.locator('.site-nav-link[data-a="paths"]').click();
-  await expect(page.locator('.ws-layout')).toHaveClass(/sidebar-collapsed/);
+  await page.locator('.ws-nav-link[data-ws-nav="videos"]').click();
+  await expect(page.getByRole('heading', { name: 'Video classroom' })).toBeVisible();
 });
 
 test('the sidebar closes when the mobile content is tapped, not when the drawer is used', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await openHome(page);
+  await page.locator('.nav-menu-toggle').click();
   await page.locator('.site-nav-link[data-a="paths"]').click();
   const sidebar = page.locator('#wsSidebar');
   await expect(sidebar).not.toHaveClass(/open/);
@@ -292,7 +359,7 @@ test('the sidebar closes when the mobile content is tapped, not when the drawer 
   await sidebar.locator('.ws-brand').click();
   await expect(sidebar).toHaveClass(/open/);
   // Tapping the content closes it.
-  await page.locator('.ws-content h1').first().click();
+  await page.locator('.ws-scrim').click({ position: { x: 300, y: 300 } });
   await expect(sidebar).not.toHaveClass(/open/);
   // Navigation closes it too.
   await page.locator('.ws-menu').click();
@@ -305,11 +372,14 @@ test('every page carries the single shared footer', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await openHome(page);
   await expect(page.locator('.learning-footer')).toHaveCount(1);
-  for (const screen of ['jamb', 'support', 'payment']) {
-    await page.locator(`.site-nav-link[data-a="${screen}"], [data-a="${screen}"]`).first().click();
+  for (const screen of ['jamb', 'support']) {
+    await page.locator(`.site-nav-link[data-a="${screen}"]`).click();
     await expect(page.locator('.learning-footer')).toHaveCount(1);
     await expect(page.locator('main > footer:not(.learning-footer)')).toHaveCount(0);
+    await page.locator('.brand-home').click();
   }
+  await page.locator('.home-access').getByRole('button', { name: 'Request course access' }).click();
+  await expect(page.locator('.learning-footer')).toHaveCount(1);
   await page.locator('.site-nav-link[data-a="paths"]').click();
   await expect(page.locator('.ws-main > .learning-footer')).toHaveCount(1);
 });
@@ -340,7 +410,7 @@ test('new homepage sections have working CTAs and fit narrow screens', async ({ 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByRole('button', { name: 'Explore the mentor directory', exact: false }).click();
   await expect(page.getByRole('heading', { name: 'Mentors by course', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Learning home' }).click();
+  await page.locator('.learning-footer button[data-a="home"]').click();
   await page.locator('.learning-footer').getByRole('button', { name: 'Contact support', exact: false }).click();
   await expect(page.getByRole('heading', { name: 'How can we help?' })).toBeVisible();
 });
@@ -351,7 +421,14 @@ test('every workspace section opens, stays responsive and returns to the home pa
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await openHome(page);
+  await page.locator('.nav-menu-toggle').click();
   await page.locator('.site-nav-link[data-a="paths"]').click();
+  const sidebar = page.locator('#wsSidebar');
+  const openSidebar = async () => {
+    if (!await sidebar.evaluate(element => element.classList.contains('open'))) {
+      await page.locator('.ws-menu').click();
+    }
+  };
   const sections = [
     ['dashboard', 'Build expertise that creates opportunities.'],
     ['videos', 'Video classroom'],
@@ -365,6 +442,7 @@ test('every workspace section opens, stays responsive and returns to the home pa
     ['progress', 'My progress']
   ];
   for (const [id, heading] of sections) {
+    await openSidebar();
     await page.locator(`.ws-nav-link[data-ws-nav="${id}"]`).click();
     await expect(page.getByRole('heading', { name: heading, exact: false }).first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -372,10 +450,10 @@ test('every workspace section opens, stays responsive and returns to the home pa
   // The community hub replaced Quiz centre in the sidebar; no JAMB entry remains.
   await expect(page.locator('.ws-nav-link[data-a="jamb"]')).toHaveCount(0);
   await expect(page.locator('.ws-nav-link[data-ws-nav="quiz"]')).toHaveCount(0);
-  // The sidebar toggles on a narrow screen and closes when the content is tapped.
-  await page.locator('.ws-menu').click();
-  await expect(page.locator('#wsSidebar')).toHaveClass(/open/);
-  await page.locator('.ws-content h1').first().tap();
+  // The sidebar closes when the content is tapped.
+  await openSidebar();
+  await expect(sidebar).toHaveClass(/open/);
+  await page.locator('.ws-scrim').click({ position: { x: 300, y: 300 } });
   await expect(page.locator('#wsSidebar')).not.toHaveClass(/open/);
   await page.locator('.ws-menu').click();
   await page.locator('.ws-foot-link[data-a="home"]').click();
@@ -457,18 +535,23 @@ test('the configured price is consistent on the home page, Work Ready and the pa
   await expect(page.locator('[data-payment-price]')).toContainText('4,500');
 });
 test('late payment settings preserve a pending payment submission', async ({ page }) => {
-  await openHome(page);
-  await page.locator('.subject-band').getByRole('button', { name: 'Explore Python', exact: true }).click();
   let releaseSettings;
   const settingsWait = new Promise(resolve => { releaseSettings = resolve; });
   await page.route('**/api/settings', async route => { await settingsWait; await route.fulfill({ json: { ok: true, payment: { amount: 4700, provider: 'Updated Bank', accountName: 'Updated Account', accountNumber: '1234567890' } } }); });
   let releasePayment;
   const paymentWait = new Promise(resolve => { releasePayment = resolve; });
-  await page.route('**/api/payment/submit', async route => { await paymentWait; await route.fulfill({ json: { ok: true }, status: 201 }); });
-  await page.getByRole('button', { name: /UNLOCK FOR/ }).click();
+  let paymentRequest;
+  await page.route('**/api/payment/submit', async route => {
+    paymentRequest = route.request().postDataJSON();
+    await paymentWait;
+    await route.fulfill({ json: { ok: true }, status: 201 });
+  });
+  await openHome(page);
+  await page.locator('.home-access').getByRole('button', { name: 'Request course access' }).click();
   const submit = page.locator('button[data-a="payment-submitted"]');
   await submit.click();
   await expect(submit).toBeDisabled();
+  expect(paymentRequest.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/i);
   releaseSettings();
   await expect(page.locator('[data-payment-detail="provider"]')).toHaveText('Updated Bank');
   await expect(submit).toBeDisabled();

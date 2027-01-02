@@ -42,10 +42,16 @@ const request = async (path, init = {}) => {
 
 const hintMigration = [
   '',
-  'The learning tables are missing from the database. Apply the migration:',
-  '  npx wrangler d1 execute g-world --remote --file=schema/migrations/003_learning_workspace.sql',
+  'The database is missing one or more required migrations. Apply every missing migration in order:',
+  '  001_auth_billing.sql',
+  '  002_settings.sql',
+  '  003_learning_workspace.sql',
+  '  004_admin_console.sql',
+  '  005_payment_idempotency.sql',
+  'Use --file=schema/migrations/<name> with the D1 binding name DB.',
+  'Do not rerun 001 or 005 after their ALTER TABLE statements have been applied.',
   'If Wrangler reports "database not found", the account name differs:',
-  '  npx wrangler d1 execute g-wold --remote --file=schema/migrations/003_learning_workspace.sql',
+  '  npx wrangler d1 execute g-wold --remote --file=schema/migrations/<name>',
 ].join('\n');
 
 const hintRedeploy = [
@@ -92,7 +98,7 @@ try {
     record('/api/stats', 'fail', `${stats.status} — aggregate totals unavailable`);
   }
 
-  const home = await request('/');
+  const home = await request('/', { headers: { accept: 'text/html' } });
   const asset = home.text.match(/\/assets\/index-[A-Za-z0-9_-]+\.js/);
   if (home.status === 200 && home.contentType.includes('text/html') && /id="app"/.test(home.text)) {
     record('app shell (GET /)', 'pass', `200 — html shell${asset ? ` with ${asset[0]}` : ' (no bundle reference found)'}`);
@@ -113,7 +119,7 @@ if (migrationMissing) console.log(hintMigration);
 if (staleDeploy) console.log(hintRedeploy);
 
 if (failed === 0) {
-  console.log(`All ${results.length} checks passed${warned ? ` (${warned} skipped)` : ''} — ${base} is serving the learning workspace.`);
+  console.log(`All ${results.length} checks passed${warned ? ` (${warned} skipped)` : ''} — ${base} is serving the account service and SPA shell.`);
   process.exit(0);
 }
 

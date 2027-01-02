@@ -196,7 +196,7 @@ const LEARNING_RECORD_LIMIT = 200000;
 const LEARNING_OBJECT_KEYS = [
   "lessonAnswers", "lessonQuiz", "videoCompleted", "videoProjectCompleted", "aiLessonQuiz",
   "aiPractice", "labSteps", "labChecks", "labReflections", "careerWork",
-  "careerRoutineDone", "careerRoutineWork", "certificates",
+  "careerRoutineDone", "careerRoutineWork",
 ];
 const LEARNING_MAX_KEYS = 4000;
 
@@ -585,7 +585,7 @@ export default {
           admin_users: "member_id, password_hash, password_salt, role",
           member_profiles: "member_id",
           audit_events: "member_id, event_type, metadata_json",
-          payments: "member_id, status",
+          payments: "member_id, status, request_key, reviewed_by",
           support_messages: "member_id, category, message, status, created_at",
           settings: "key, value, updated_at",
           managed_content: "content_type, slug, title, summary, body, status, updated_at",
@@ -1016,7 +1016,7 @@ export default {
           return json({ ok: false, error: "Invalid request." }, 400, request, env);
         }
       } catch {
-        body = {};
+        return json({ ok: false, error: "Invalid request." }, 400, request, env);
       }
 
       // Amount is server-authoritative (settings table > env > default);
@@ -1030,13 +1030,36 @@ export default {
       }
       const amount = settings.payment.amount;
       const courseTitle = clean(body.course, 120) || "G WORLD Learning Access";
+      const requestKey = clean(body.idempotencyKey, 80) || randomHex(16);
+      if (!/^[a-zA-Z0-9._-]{16,80}$/.test(requestKey)) {
+        return json({ ok: false, error: "Invalid payment request key." }, 400, request, env);
+      }
 
       try {
+        const existing = await env.DB.prepare(
+          `SELECT id, amount, status, course_title
+             FROM payments
+            WHERE member_id = ?1 AND request_key = ?2
+            LIMIT 1`
+        ).bind(auth.memberId, requestKey).first();
+        if (existing) {
+          return json({
+            ok: true,
+            payment: {
+              id: existing.id,
+              amount: existing.amount,
+              status: existing.status,
+              courseTitle: existing.course_title,
+            },
+            reused: true,
+          }, 200, request, env);
+        }
+
         const result = await env.DB.prepare(
-          `INSERT INTO payments (member_id, amount, provider, course_title, status)
-           VALUES (?1, ?2, ?3, ?4, 'PENDING')`
+          `INSERT INTO payments (member_id, amount, provider, course_title, request_key, status)
+           VALUES (?1, ?2, ?3, ?4, ?5, 'PENDING')`
         )
-          .bind(auth.memberId, amount, settings.payment.provider, courseTitle)
+          .bind(auth.memberId, amount, settings.payment.provider, courseTitle, requestKey)
           .run();
 
         return json(
@@ -1054,6 +1077,30 @@ export default {
           env
         );
       } catch (error) {
+        if (isUniqueViolation(error)) {
+          try {
+            const existing = await env.DB.prepare(
+              `SELECT id, amount, status, course_title
+                 FROM payments
+                WHERE member_id = ?1 AND request_key = ?2
+                LIMIT 1`
+            ).bind(auth.memberId, requestKey).first();
+            if (existing) {
+              return json({
+                ok: true,
+                payment: {
+                  id: existing.id,
+                  amount: existing.amount,
+                  status: existing.status,
+                  courseTitle: existing.course_title,
+                },
+                reused: true,
+              }, 200, request, env);
+            }
+          } catch (readError) {
+            console.error("Payment idempotency lookup error", readError);
+          }
+        }
         console.error("Payment submit error", error);
         return json({ ok: false, error: "We could not record your payment. Please try again." }, 500, request, env);
       }

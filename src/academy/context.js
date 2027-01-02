@@ -30,7 +30,7 @@ export const state = freshRecord();
 const objectKeys = [
   'lessonAnswers', 'lessonQuiz', 'videoCompleted', 'videoProjectCompleted', 'aiLessonQuiz',
   'aiPractice', 'labSteps', 'labChecks', 'labReflections', 'careerWork',
-  'careerRoutineDone', 'careerRoutineWork', 'certificates'
+  'careerRoutineDone', 'careerRoutineWork'
 ];
 
 const hooks = {

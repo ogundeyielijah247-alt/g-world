@@ -13,6 +13,7 @@ test('allowed preflight supports bearer and credentialed requests', async () => 
   assert.equal(response.status, 204);
   assert.equal(response.headers.get('access-control-allow-credentials'), 'true');
   assert.ok(response.headers.get('access-control-allow-headers').includes('Authorization'));
+  assert.ok(response.headers.get('access-control-allow-methods').split(',').map(method => method.trim()).includes('PUT'));
 });
 test('malformed cookies are rejected without querying the database', async () => {
   const response = await worker.fetch(new Request('https://api.test/api/me', { headers: { Cookie: 'gw_session=%ZZ' } }), { DB: { prepare() { throw new Error('must not query'); } } });
@@ -39,11 +40,13 @@ test('recorded payment provider follows the configured setting', async () => {
   let values;
   const DB = { prepare(sql) { return {
     bind(...args) { if (sql.includes('INSERT INTO payments')) values = args; return this; },
-    first: async () => ({ member_id: 12, expires_at: new Date(Date.now() + 60000).toISOString() }),
+    first: async () => sql.includes('FROM sessions')
+      ? { member_id: 12, is_admin: 0, expires_at: new Date(Date.now() + 60000).toISOString() }
+      : null,
     all: async () => ({ results: [{ key: 'payment_provider', value: 'Configured Bank' }, { key: 'payment_amount', value: '4500' }] }),
     run: async () => ({ meta: { last_row_id: 1 } }),
   }; } };
-  const response = await worker.fetch(new Request('https://api.test/api/payment/submit', { method: 'POST', headers: { Authorization: 'Bearer test', 'Content-Type': 'application/json' }, body: JSON.stringify({ course: 'Accounting' }) }), { DB });
+  const response = await worker.fetch(new Request('https://api.test/api/payment/submit', { method: 'POST', headers: { Authorization: 'Bearer test', 'Content-Type': 'application/json' }, body: JSON.stringify({ course: 'Accounting', idempotencyKey: 'request-key-0000001' }) }), { DB });
   assert.equal(response.status, 201);
-  assert.deepEqual(values, [12, 4500, 'Configured Bank', 'Accounting']);
+  assert.deepEqual(values, [12, 4500, 'Configured Bank', 'Accounting', 'request-key-0000001']);
 });

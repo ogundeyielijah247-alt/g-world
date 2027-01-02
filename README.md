@@ -21,8 +21,8 @@ Returning members sign in with **email or registered phone number + password**. 
 The learning curriculum is now the 2027 professional pathway set migrated from
 the supplied *Course-Based Mentor Directory* file. The three-faculty catalogue and
 the standalone Excel/Python/AI course screens it replaced are retired; the home
-page, account flow, JAMB sections, academic resources, project writer, support,
-payment and administration are unchanged.
+page and account flow remain, while JAMB and information pages display published
+records maintained through the admin console.
 
 Twenty-two pathways (A–U) run from Data Analytics and Financial Analysis to
 Cybersecurity, Cloud, No-Code Automation and Blockchain, carrying 254 modules,
@@ -67,14 +67,15 @@ devices. One JSON document per member plus a permanent certificate register:
 | `GET /api/learning/state` | The member's learning record (module completion, quiz best, saved answers, laboratory notes, career notes) |
 | `PUT /api/learning/state` | Save the bounded record (200 kB limit, keys and types normalised server-side) |
 | `GET /api/learning/certificates` | Certificates issued to the member |
-| `POST /api/learning/certificate` | Issue the certificate for a completed pathway; the identifier is generated server-side and issued once |
+| `POST /api/learning/certificate` | Currently returns `503`; issuance is paused until completion can be verified independently by the service |
 
 Tables `learner_records` and `learner_certificates` are added by
 `schema/migrations/003_learning_workspace.sql` (also appended to `schema/schema.sql`
 and covered by `/api/ready`). The browser keeps a local mirror so a dropped
 connection never loses the answer a learner just wrote; the API remains the source
 of truth and the mirror is replaced on load. The learning record requires a signed-in
-session but is not payment-gated.
+session but is not payment-gated. Certificate records are read only from the server
+register; browser progress or local storage cannot create or display an issued record.
 
 ## Architecture
 
@@ -97,17 +98,19 @@ For a **fresh** database:
 npx wrangler d1 execute g-world --remote --file=schema/schema.sql
 ```
 
-For an **existing** database created before the auth/billing update:
+For an **existing** database, apply every migration not yet applied, in numeric order:
 
 ```bash
 npx wrangler d1 execute DB --remote --file=schema/migrations/001_auth_billing.sql
-```
-
-For a database created before the learning workspace update:
-
-```bash
+npx wrangler d1 execute DB --remote --file=schema/migrations/002_settings.sql
 npx wrangler d1 execute DB --remote --file=schema/migrations/003_learning_workspace.sql
+npx wrangler d1 execute DB --remote --file=schema/migrations/004_admin_console.sql
+npx wrangler d1 execute DB --remote --file=schema/migrations/005_payment_idempotency.sql
 ```
+
+Do not repeat `001_auth_billing.sql` or `005_payment_idempotency.sql` after their
+`ALTER TABLE` statements have been applied. Migrations `002`–`004` use
+`IF NOT EXISTS` and may be safely rerun.
 
 Use the binding name `DB`, not the account's database name. Wrangler resolves the
 binding from `wrangler.toml` to `database_id`, so the command works even though
@@ -188,6 +191,13 @@ Admin API routes require an **admin session**, obtained via
 
 - Payment approval and the support inbox are enforced **server-side**; the
   admin screens in the SPA are only presentation.
+- The Control Room also provides API-backed member and certificate registers,
+  operational D1 counts, expired-session cleanup, and managed content editing.
+  Published JAMB and information records appear on their public pages; the
+  source-managed 2027 pathway curriculum is not editable through this console.
+- Payments remain manual and account-wide: an administrator approves or rejects
+  submissions, and an approved payment unlocks learning access for that member.
+  Submission retries reuse an idempotency key to avoid duplicate pending rows.
 
 ## 5. Security notes
 
@@ -208,9 +218,14 @@ Admin API routes require an **admin session**, obtained via
 - Browser localStorage only remembers the last member on that device (name +
   G WORLD ID + session token); D1 is the source of truth.
 - Payment is a manual OPay transfer with admin review. Access unlocks only
-  after an administrator approves the payment server-side.
-- Courses, progress, certificates, Control Room and other future modules are
-  scaffolded in the schema but not yet enabled.
+  after an administrator approves the payment server-side. This remains an
+  account-wide access decision, not a course-specific entitlement.
+- Certificate issuance is paused until course completion can be verified by the
+  service. Existing server-issued certificates remain viewable.
+- Admin-managed JAMB and information content is available; pathway curriculum
+  remains source-managed. Per-course authorization, payment reconciliation,
+  password recovery and platform rate limiting still need separate work or
+  operational verification.
 
 ## 7. Tests
 
@@ -245,10 +260,10 @@ range are ignored by Workers Builds; the lockfile is what matters.
 
 ## 8. Production deploy checklist
 
-1. Apply schema (fresh: `schema/schema.sql`; existing DB: run every file in
-   `schema/migrations/` in order). The learning workspace needs
-   `003_learning_workspace.sql` — without it `/api/learning/*` returns 503 and
-   `/api/ready` reports the service as not ready (it probes those tables).
+1. Apply schema (fresh: `schema/schema.sql`; existing DB: apply every missing
+   file in `schema/migrations/` in order). This Worker requires migrations
+   `001`–`005`, including settings, managed content and payment idempotency;
+   `/api/ready` checks the complete schema.
 2. `npm run build && npx wrangler deploy` (root `wrangler.toml` — single
    origin, SPA + API together). Cloudflare Workers Builds runs `npm ci`, so the
    committed `package-lock.json` must match `package.json`.
@@ -278,7 +293,7 @@ fix when one fails:
 
 | Check | Failure means |
 | --- | --- |
-| `GET /api/ready` | 503 → a table is missing; run the pending migration |
+| `GET /api/ready` | 503 → required schema is missing or unavailable; apply the pending migrations |
 | `GET /api/learning/state`, `GET /api/learning/certificates`, `POST /api/learning/certificate` without a session | 401 → correct; 503 → learning tables missing; 404 → the deploy predates the workspace |
 | `GET /api/stats` | 200 with aggregate totals only |
 | `GET /` | 200 HTML with a hashed bundle; skipped when pointed at the API-only dev server |
@@ -421,9 +436,9 @@ two/four-item groups use two balanced desktop columns, and single-item groups
 span the available width. Cards have equal-height rows, consistent icon/number
 placement, aligned action links, keyboard focus indicators and wrapping for long
 content. Forms, payment/status panels, section headings and the homepage's
-learning-links directory share the spacing system. Existing access rules,
-placeholder metrics and payment/approval workflows are unchanged. These are
-frontend presentation changes, not a publication or deployment of new lessons.
+learning-links directory share the spacing system. Payment approval remains
+manual and account-wide. Managed content publication does not replace the
+source-managed learning curriculum.
 
 ### Shared educational interface
 
@@ -435,8 +450,7 @@ link and focus management support keyboard navigation, form controls have visibl
 focus, and slider controls have larger touch targets. The desktop account screens
 have a learning introduction alongside the form, hidden on smaller displays.
 Research, academic and opportunities hubs include evergreen getting-started
-guidance and explicitly distinguish it from the not-yet-connected updates feed.
-No new backend features or payment/account behavior are introduced.
+guidance alongside information updates published through the admin console.
 
 Browser regression tests (after `npm install`):
 
@@ -483,8 +497,9 @@ of real authentication. The separate `check:auth` command exercises the live
 local API and D1 database.
 
 `/api/ready` checks the required columns for member authentication, sessions,
-admin lookup, profiles, registration auditing and payment-access lookup—not
-just the existence of tables. It is read-only and is not a migration runner.
+admin lookup, profiles, registration auditing, payments, settings, managed
+content and the learning workspace—not just the existence of tables. It is
+read-only and is not a migration runner.
 The schema initializer is idempotent for fresh databases but does not upgrade
 existing tables; use reviewed migrations for existing production databases.
 Root `wrangler.toml` now defaults to `production` and same-origin access. The
@@ -494,11 +509,9 @@ need correct cookie/Bearer-token handling and deployment-specific validation.
 
 The existing access model is account-wide: `hasActiveAccess()` accepts any
 approved payment. New homepage copy no longer claims per-course entitlements.
-Per-course authorization, published paid lessons, certificate issuance, payment
-reconciliation/idempotency, password recovery and platform rate limiting still
-need separate implementation or operational verification. No production
-migration, account reset, payment approval or deployment was performed during
-this audit.
+Certificate issuance remains disabled because progress is member-editable.
+No production migration, account reset, payment approval or deployment was
+performed during this audit.
 
 The full session review, corrected defects, remaining launch risks and exact
 verification scope are recorded in [`docs/session-audit.md`](docs/session-audit.md).
