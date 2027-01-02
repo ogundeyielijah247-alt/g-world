@@ -165,7 +165,7 @@ function corsHeaders(request, env) {
   const origin = request.headers.get("Origin");
   const allow = origin && list.includes(origin) ? origin : "";
   const headers = {
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization",
     "Access-Control-Max-Age": "86400",
     "Vary": "Origin",
@@ -359,6 +359,26 @@ const SETTINGS_DEFAULTS = {
   payment_account_name: "Ogundeji Elijah Olusola",
 };
 
+const MANAGED_CONTENT_TYPES = new Set([
+  "course", "lesson", "video", "question", "project",
+  "jamb_information", "jamb_news", "jamb_syllabus", "jamb_combination",
+  "jamb_cbt", "information",
+]);
+const PUBLIC_CONTENT_TYPES = new Set([
+  "jamb_information", "jamb_news", "jamb_syllabus", "jamb_combination", "information",
+]);
+
+function contentSlug(value) {
+  return String(value ?? "")
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 120)
+    .replace(/-+$/g, "");
+}
+
 /**
  * Resolution order: settings table (admin-edited) > env vars > built-in
  * defaults — so admins can change payment details without code changes.
@@ -367,15 +387,11 @@ async function getSettings(env) {
   const merged = { ...SETTINGS_DEFAULTS };
   if (env.PAYMENT_AMOUNT) merged.payment_amount = String(env.PAYMENT_AMOUNT);
   if (env.DB) {
-    try {
-      const { results } = await env.DB.prepare("SELECT key, value FROM settings").all();
-      for (const row of results || []) {
-        if (Object.prototype.hasOwnProperty.call(merged, row.key)) {
-          merged[row.key] = String(row.value);
-        }
+    const { results } = await env.DB.prepare("SELECT key, value FROM settings").all();
+    for (const row of results || []) {
+      if (Object.prototype.hasOwnProperty.call(merged, row.key)) {
+        merged[row.key] = String(row.value);
       }
-    } catch {
-      // settings table not created yet — fall back to defaults
     }
   }
   return {
@@ -570,6 +586,9 @@ export default {
           member_profiles: "member_id",
           audit_events: "member_id, event_type, metadata_json",
           payments: "member_id, status",
+          support_messages: "member_id, category, message, status, created_at",
+          settings: "key, value, updated_at",
+          managed_content: "content_type, slug, title, summary, body, status, updated_at",
           learner_records: "member_id, payload, updated_at",
           learner_certificates: "member_id, pathway, certificate_id, issued_at",
         };
@@ -940,65 +959,15 @@ export default {
       }
     }
 
-    /* Certificates are issued server-side so the identifier is durable and unique.
-       Completion is verified in the workspace; the API keeps the permanent record. */
+    /* Completion currently lives in client-editable progress data, so it is not
+       sufficient evidence for an independently verifiable certificate. */
     if (url.pathname === "/api/learning/certificate" && request.method === "POST") {
       const auth = await requireAuth(request, env);
       if (auth.error) return json({ ok: false, error: auth.error }, auth.status, request, env);
-
-      let body;
-      try {
-        body = await request.json();
-        if (!body || typeof body !== "object" || Array.isArray(body)) {
-          return json({ ok: false, error: "Invalid request." }, 400, request, env);
-        }
-      } catch {
-        return json({ ok: false, error: "Invalid request." }, 400, request, env);
-      }
-
-      const pathway = clean(body.pathway, 40).toLowerCase();
-      const pathwayName = clean(body.pathwayName, 120);
-      const learnerName = clean(body.name, 90);
-      if (!pathway || !pathwayName || !learnerName) {
-        return json({ ok: false, error: "A pathway and learner name are required." }, 400, request, env);
-      }
-
-      try {
-        const existing = await env.DB.prepare(
-          "SELECT certificate_id, issued_at FROM learner_certificates WHERE member_id = ?1 AND pathway = ?2 LIMIT 1"
-        )
-          .bind(auth.memberId, pathway)
-          .first();
-        if (existing) {
-          return json(
-            {
-              ok: true,
-              certificate: { id: existing.certificate_id, issued_at: existing.issued_at, pathway, name: learnerName },
-            },
-            200,
-            request,
-            env
-          );
-        }
-
-        const certificateId = `GW-${pathway.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8)}-${new Date().getFullYear()}-${randomHex(3).toUpperCase()}`;
-        const issuedAt = new Date().toISOString();
-        await env.DB.prepare(
-          `INSERT INTO learner_certificates (member_id, pathway, pathway_name, learner_name, certificate_id, issued_at)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6)`
-        )
-          .bind(auth.memberId, pathway, pathwayName, learnerName, certificateId, issuedAt)
-          .run();
-        return json(
-          { ok: true, certificate: { id: certificateId, issued_at: issuedAt, pathway, name: learnerName } },
-          201,
-          request,
-          env
-        );
-      } catch (error) {
-        console.error("Certificate issue error", error);
-        return json({ ok: false, error: "The certificate could not be issued." }, 500, request, env);
-      }
+      return json({
+        ok: false,
+        error: "Certificate issuance is paused until pathway completion can be verified by the G WORLD service.",
+      }, 503, request, env);
     }
 
     /* ---------- Auth: support message ---------- */
@@ -1052,7 +1021,13 @@ export default {
 
       // Amount is server-authoritative (settings table > env > default);
       // the client value is display-only.
-      const settings = await getSettings(env);
+      let settings;
+      try {
+        settings = await getSettings(env);
+      } catch (error) {
+        console.error("Payment settings read error", error);
+        return json({ ok: false, error: "Payment settings are not available." }, 503, request, env);
+      }
       const amount = settings.payment.amount;
       const courseTitle = clean(body.course, 120) || "G WORLD Learning Access";
 
@@ -1165,16 +1140,20 @@ export default {
       const auth = await requireAdmin(request, env);
       if (auth.error) return json({ ok: false, error: auth.error }, auth.status, request, env);
 
-      const { results } = await env.DB.prepare(
-        `SELECT p.id, p.amount, p.status, p.course_title, p.submitted_at,
-                m.full_name, m.gworld_id, m.phone
-           FROM payments p
-           JOIN members m ON m.id = p.member_id
-          ORDER BY p.submitted_at DESC, p.id DESC
-          LIMIT 50`
-      ).all();
-
-      return json({ ok: true, payments: results || [] }, 200, request, env);
+      try {
+        const { results } = await env.DB.prepare(
+          `SELECT p.id, p.amount, p.status, p.course_title, p.submitted_at,
+                  m.full_name, m.gworld_id, m.phone
+             FROM payments p
+             JOIN members m ON m.id = p.member_id
+            ORDER BY p.submitted_at DESC, p.id DESC
+            LIMIT 50`
+        ).all();
+        return json({ ok: true, payments: results || [] }, 200, request, env);
+      } catch (error) {
+        console.error("Admin payments read error", error);
+        return json({ ok: false, error: "Payments are not available." }, 503, request, env);
+      }
     }
 
     /* ---------- Admin: approve / reject a payment ---------- */
@@ -1199,19 +1178,22 @@ export default {
       }
 
       const status = action === "approve" ? "APPROVED" : "REJECTED";
-      const result = await env.DB.prepare(
-        `UPDATE payments
-            SET status = ?1, reviewed_at = ?2
-          WHERE id = ?3 AND status = 'PENDING'`
-      )
-        .bind(status, new Date().toISOString(), paymentId)
-        .run();
-
-      if (!result.meta?.changes) {
-        return json({ ok: false, error: "Payment not found or already reviewed." }, 404, request, env);
+      try {
+        const result = await env.DB.prepare(
+          `UPDATE payments
+              SET status = ?1, reviewed_at = ?2, reviewed_by = ?3
+            WHERE id = ?4 AND status = 'PENDING'`
+        )
+          .bind(status, new Date().toISOString(), auth.memberId, paymentId)
+          .run();
+        if (!result.meta?.changes) {
+          return json({ ok: false, error: "Payment not found or already reviewed." }, 404, request, env);
+        }
+        return json({ ok: true, status }, 200, request, env);
+      } catch (error) {
+        console.error("Payment review error", error);
+        return json({ ok: false, error: "The payment could not be reviewed." }, 503, request, env);
       }
-
-      return json({ ok: true, status }, 200, request, env);
     }
 
     /* ---------- Admin: support inbox ---------- */
@@ -1219,22 +1201,257 @@ export default {
       const auth = await requireAdmin(request, env);
       if (auth.error) return json({ ok: false, error: auth.error }, auth.status, request, env);
 
-      const { results } = await env.DB.prepare(
-        `SELECT sm.id, sm.category, sm.message, sm.status, sm.created_at,
-                m.full_name, m.gworld_id
-           FROM support_messages sm
-           LEFT JOIN members m ON m.id = sm.member_id
-          ORDER BY sm.created_at DESC, sm.id DESC
-          LIMIT 100`
-      ).all();
+      try {
+        const { results } = await env.DB.prepare(
+          `SELECT sm.id, sm.category, sm.message, sm.status, sm.created_at,
+                  m.full_name, m.gworld_id
+             FROM support_messages sm
+             LEFT JOIN members m ON m.id = sm.member_id
+            ORDER BY sm.created_at DESC, sm.id DESC
+            LIMIT 100`
+        ).all();
+        return json({ ok: true, messages: results || [] }, 200, request, env);
+      } catch (error) {
+        console.error("Admin support read error", error);
+        return json({ ok: false, error: "Support messages are not available." }, 503, request, env);
+      }
+    }
 
-      return json({ ok: true, messages: results || [] }, 200, request, env);
+    if (url.pathname === "/api/admin/support/review" && request.method === "POST") {
+      const auth = await requireAdmin(request, env);
+      if (auth.error) return json({ ok: false, error: auth.error }, auth.status, request, env);
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ ok: false, error: "Invalid request." }, 400, request, env);
+      }
+      const messageId = Number(body?.messageId);
+      if (!Number.isInteger(messageId) || messageId < 1) {
+        return json({ ok: false, error: "A valid support message is required." }, 400, request, env);
+      }
+      try {
+        const result = await env.DB.prepare(
+          "UPDATE support_messages SET status = 'RESOLVED' WHERE id = ?1 AND status = 'OPEN'"
+        ).bind(messageId).run();
+        if (!result.meta?.changes) {
+          return json({ ok: false, error: "Message not found or already resolved." }, 404, request, env);
+        }
+        return json({ ok: true, status: "RESOLVED" }, 200, request, env);
+      } catch (error) {
+        console.error("Support review error", error);
+        return json({ ok: false, error: "The support message could not be updated." }, 503, request, env);
+      }
+    }
+
+    if (url.pathname === "/api/admin/members" && request.method === "GET") {
+      const auth = await requireAdmin(request, env);
+      if (auth.error) return json({ ok: false, error: auth.error }, auth.status, request, env);
+      try {
+        const { results } = await env.DB.prepare(
+          `SELECT m.id, m.full_name, m.gworld_id, m.phone, m.email, m.status, m.created_at,
+                  EXISTS(SELECT 1 FROM payments p WHERE p.member_id = m.id AND p.status = 'APPROVED') AS has_access
+             FROM members m
+            WHERE NOT EXISTS (SELECT 1 FROM admin_users a WHERE a.member_id = m.id)
+            ORDER BY m.created_at DESC, m.id DESC
+            LIMIT 100`
+        ).all();
+        return json({
+          ok: true,
+          members: (results || []).map(member => ({ ...member, access: !!member.has_access })),
+        }, 200, request, env);
+      } catch (error) {
+        console.error("Admin members read error", error);
+        return json({ ok: false, error: "Member records are not available." }, 503, request, env);
+      }
+    }
+
+    if (url.pathname === "/api/admin/certificates" && request.method === "GET") {
+      const auth = await requireAdmin(request, env);
+      if (auth.error) return json({ ok: false, error: auth.error }, auth.status, request, env);
+      try {
+        const { results } = await env.DB.prepare(
+          `SELECT c.id, c.pathway, c.pathway_name, c.learner_name, c.certificate_id,
+                  c.issued_at, m.full_name, m.gworld_id
+             FROM learner_certificates c
+             JOIN members m ON m.id = c.member_id
+            ORDER BY c.issued_at DESC, c.id DESC
+            LIMIT 100`
+        ).all();
+        return json({ ok: true, certificates: results || [], issuanceEnabled: false }, 200, request, env);
+      } catch (error) {
+        console.error("Admin certificates read error", error);
+        return json({ ok: false, error: "Certificate records are not available." }, 503, request, env);
+      }
+    }
+
+    if (url.pathname === "/api/admin/monitoring" && request.method === "GET") {
+      const auth = await requireAdmin(request, env);
+      if (auth.error) return json({ ok: false, error: auth.error }, auth.status, request, env);
+      try {
+        const metrics = await env.DB.prepare(
+          `SELECT
+             (SELECT COUNT(*) FROM members) AS members,
+             (SELECT COUNT(*) FROM sessions WHERE julianday(expires_at) > julianday('now')) AS active_sessions,
+             (SELECT COUNT(*) FROM sessions WHERE julianday(expires_at) <= julianday('now') OR julianday(expires_at) IS NULL) AS expired_sessions,
+             (SELECT COUNT(*) FROM payments WHERE status = 'PENDING') AS pending_payments,
+             (SELECT COUNT(*) FROM support_messages WHERE status = 'OPEN') AS open_support,
+             (SELECT COUNT(*) FROM managed_content WHERE status = 'PENDING') AS pending_content`
+        ).first();
+        return json({ ok: true, metrics }, 200, request, env);
+      } catch (error) {
+        console.error("Admin monitoring read error", error);
+        return json({ ok: false, error: "System metrics are not available." }, 503, request, env);
+      }
+    }
+
+    if (url.pathname === "/api/admin/cleanup" && request.method === "GET") {
+      const auth = await requireAdmin(request, env);
+      if (auth.error) return json({ ok: false, error: auth.error }, auth.status, request, env);
+      try {
+        const result = await env.DB.prepare(
+          "SELECT COUNT(*) AS expired_sessions FROM sessions WHERE julianday(expires_at) <= julianday('now') OR julianday(expires_at) IS NULL"
+        ).first();
+        return json({ ok: true, expiredSessions: Number(result?.expired_sessions || 0) }, 200, request, env);
+      } catch (error) {
+        console.error("Admin cleanup preview error", error);
+        return json({ ok: false, error: "Cleanup preview is not available." }, 503, request, env);
+      }
+    }
+
+    if (url.pathname === "/api/admin/cleanup" && request.method === "POST") {
+      const auth = await requireAdmin(request, env);
+      if (auth.error) return json({ ok: false, error: auth.error }, auth.status, request, env);
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ ok: false, error: "Invalid request." }, 400, request, env);
+      }
+      if (body?.action !== "delete-expired-sessions") {
+        return json({ ok: false, error: "Unsupported cleanup action." }, 400, request, env);
+      }
+      try {
+        const result = await env.DB.prepare(
+          "DELETE FROM sessions WHERE julianday(expires_at) <= julianday('now') OR julianday(expires_at) IS NULL"
+        ).run();
+        return json({ ok: true, removed: Number(result.meta?.changes || 0) }, 200, request, env);
+      } catch (error) {
+        console.error("Admin cleanup error", error);
+        return json({ ok: false, error: "Expired sessions could not be removed." }, 503, request, env);
+      }
+    }
+
+    if (url.pathname === "/api/admin/content" && request.method === "GET") {
+      const auth = await requireAdmin(request, env);
+      if (auth.error) return json({ ok: false, error: auth.error }, auth.status, request, env);
+      const scope = url.searchParams.get("scope");
+      const typesByScope = {
+        learning: ["course", "lesson", "video", "question", "project"],
+        jamb: ["jamb_information", "jamb_news", "jamb_syllabus", "jamb_combination", "jamb_cbt"],
+        information: ["information"],
+      };
+      if (scope && !Object.hasOwn(typesByScope, scope)) {
+        return json({ ok: false, error: "Invalid content scope." }, 400, request, env);
+      }
+      const types = scope ? typesByScope[scope] : [...MANAGED_CONTENT_TYPES];
+      const placeholders = types.map((_, index) => `?${index + 1}`).join(", ");
+      try {
+        const { results } = await env.DB.prepare(
+          `SELECT id, content_type, slug, title, summary, body, status, created_at, updated_at
+             FROM managed_content
+            WHERE content_type IN (${placeholders})
+            ORDER BY updated_at DESC, id DESC
+            LIMIT 200`
+        ).bind(...types).all();
+        return json({ ok: true, items: results || [] }, 200, request, env);
+      } catch (error) {
+        console.error("Admin content read error", error);
+        return json({ ok: false, error: "Managed content is not available." }, 503, request, env);
+      }
+    }
+
+    if (url.pathname === "/api/admin/content" && request.method === "POST") {
+      const auth = await requireAdmin(request, env);
+      if (auth.error) return json({ ok: false, error: auth.error }, auth.status, request, env);
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ ok: false, error: "Invalid request." }, 400, request, env);
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return json({ ok: false, error: "Invalid request." }, 400, request, env);
+      }
+      const contentType = clean(body.contentType, 40).toLowerCase();
+      const title = clean(body.title, 160);
+      const summary = clean(body.summary, 1000);
+      const text = String(body.body ?? "").trim();
+      const status = clean(body.status || "DRAFT", 20).toUpperCase();
+      const slug = contentSlug(body.slug || title);
+      const id = body.id === undefined || body.id === null || body.id === "" ? null : Number(body.id);
+      if (!MANAGED_CONTENT_TYPES.has(contentType) || title.length < 2 || !slug
+        || text.length > 20000 || !["DRAFT", "PENDING", "PUBLISHED", "ARCHIVED"].includes(status)
+        || (id !== null && (!Number.isInteger(id) || id < 1))) {
+        return json({ ok: false, error: "Enter a valid content type, title, body, and status." }, 400, request, env);
+      }
+      try {
+        if (id === null) {
+          const result = await env.DB.prepare(
+            `INSERT INTO managed_content
+               (content_type, slug, title, summary, body, status, created_by, updated_by)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)`
+          ).bind(contentType, slug, title, summary, text, status, auth.memberId).run();
+          return json({ ok: true, id: result.meta?.last_row_id, status }, 201, request, env);
+        }
+        const result = await env.DB.prepare(
+          `UPDATE managed_content
+              SET slug = ?1, title = ?2, summary = ?3, body = ?4, status = ?5,
+                  updated_by = ?6, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?7 AND content_type = ?8`
+        ).bind(slug, title, summary, text, status, auth.memberId, id, contentType).run();
+        if (!result.meta?.changes) {
+          return json({ ok: false, error: "Content item not found." }, 404, request, env);
+        }
+        return json({ ok: true, id, status }, 200, request, env);
+      } catch (error) {
+        console.error("Admin content save error", error);
+        if (isUniqueViolation(error)) {
+          return json({ ok: false, error: "That content slug is already in use for this type." }, 409, request, env);
+        }
+        return json({ ok: false, error: "The content item could not be saved." }, 503, request, env);
+      }
+    }
+
+    if (url.pathname === "/api/content" && request.method === "GET") {
+      const contentType = clean(url.searchParams.get("type"), 40).toLowerCase();
+      if (!PUBLIC_CONTENT_TYPES.has(contentType)) {
+        return json({ ok: false, error: "Invalid content type." }, 400, request, env);
+      }
+      try {
+        const { results } = await env.DB.prepare(
+          `SELECT content_type, slug, title, summary, body, updated_at
+             FROM managed_content
+            WHERE content_type = ?1 AND status = 'PUBLISHED'
+            ORDER BY updated_at DESC, id DESC
+            LIMIT 100`
+        ).bind(contentType).all();
+        return json({ ok: true, items: results || [] }, 200, request, env);
+      } catch (error) {
+        console.error("Published content read error", error);
+        return json({ ok: false, error: "Published content is not available." }, 503, request, env);
+      }
     }
 
     /* ---------- Public: settings (payment details are intentionally public) ---------- */
     if (url.pathname === "/api/settings" && request.method === "GET") {
-      const settings = await getSettings(env);
-      return json({ ok: true, ...settings }, 200, request, env);
+      try {
+        const settings = await getSettings(env);
+        return json({ ok: true, ...settings }, 200, request, env);
+      } catch (error) {
+        console.error("Settings read error", error);
+        return json({ ok: false, error: "Payment settings are not available." }, 503, request, env);
+      }
     }
 
     /* ---------- Admin: update settings ---------- */
