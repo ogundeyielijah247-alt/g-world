@@ -97,33 +97,21 @@ test('normaliseLearningRecord keeps a bounded, typed record', () => {
   assert.equal(normaliseLearningRecord([]), null);
 });
 
-test('certificates are issued once, server-side, and then returned from the register', async () => {
-  let inserted;
-  const DB = fakeDB({ onWrite: (sql, args) => { if (sql.includes('INSERT INTO learner_certificates')) inserted = args; } });
+test('certificate issuance remains paused and never writes browser progress into the register', async () => {
+  let inserted = false;
+  const DB = fakeDB({ onWrite: sql => { if (sql.includes('INSERT INTO learner_certificates')) inserted = true; } });
   const response = await worker.fetch(
     authed('/api/learning/certificate', { method: 'POST', body: JSON.stringify({ pathway: 'data', pathwayName: 'Data Analytics', name: 'Ada Learner' }) }),
     { DB }
   );
-  assert.equal(response.status, 201);
-  const body = await response.json();
-  assert.match(body.certificate.id, /^GW-DATA-\d{4}-[0-9A-F]{6}$/);
-  assert.equal(inserted[0], 21);
-  assert.equal(inserted[1], 'data');
-  assert.equal(inserted[4], body.certificate.id);
-
-  const existing = await worker.fetch(
-    authed('/api/learning/certificate', { method: 'POST', body: JSON.stringify({ pathway: 'data', pathwayName: 'Data Analytics', name: 'Ada Learner' }) }),
-    { DB: fakeDB({ certificates: [{ pathway: 'data', pathway_name: 'Data Analytics', learner_name: 'Ada Learner', certificate_id: 'GW-DATA-2027-ABCDEF', issued_at: future() }] }) }
-  );
-  assert.equal(existing.status, 200);
-  assert.equal((await existing.json()).certificate.id, 'GW-DATA-2027-ABCDEF');
+  assert.equal(response.status, 503);
+  assert.match((await response.json()).error, /issuance is paused/i);
+  assert.equal(inserted, false);
 });
 
-test('certificate requests need a pathway and learner name', async () => {
-  for (const body of [{}, { pathway: 'data' }, { name: 'Ada' }, { pathway: '', pathwayName: '', name: '' }]) {
-    const response = await worker.fetch(authed('/api/learning/certificate', { method: 'POST', body: JSON.stringify(body) }), { DB: fakeDB() });
-    assert.equal(response.status, 400);
-  }
+test('certificate issuance still requires an authenticated member', async () => {
+  const response = await worker.fetch(new Request('https://example.test/api/learning/certificate', { method: 'POST' }), { DB: fakeDB() });
+  assert.equal(response.status, 401);
 });
 
 test('the certificate register is scoped to the signed-in member', async () => {

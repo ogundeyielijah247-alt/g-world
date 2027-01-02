@@ -11,7 +11,7 @@ import {
 import {
   sel, paths, quiz, labs, labGuides, mentorDirectory, mentorToolGuides, mentorSocials, aiTools,
   aiCourseModules, aiAssessmentQuestions, resources, videoLibrary, careerTracks, careerRoutineGuides,
-  dashboard, courses, certificatePage, courseCertificateStatus, studyPage, lessonPage, lessonTitles,
+  dashboard, courses, certificatePage, studyPage, lessonPage, lessonTitles,
   lessonQuizQuestions, mentorsPage, mentorCoursePage, mentorProfilePage, videosPage, videoPathPage,
   videoCoursePage, quizPage, labsPage, labDetailPage, aiPage, aiCoursePage, libraryPage, resourceRows,
   resourceGuidePage, careerPage, careerRoutinePage, careerTrackPage, careerLessonPage, roadmapPage,
@@ -556,8 +556,6 @@ function handleClick(event) {
     case 'prevAiLesson': sel.aiLesson = Math.max(0, sel.aiLesson - 1); render(); return true;
     case 'nextAiLesson': nextAiLesson(); return true;
     case 'submitAiTest': gradeAiTest(); return true;
-    case 'saveCertificateName': saveCertificateName(); return true;
-    case 'createCertificate': createCertificate(); return true;
     case 'printCertificate': window.print(); return true;
     case 'saveHours': saveHours(); return true;
     case 'export': exportBackup(); return true;
@@ -730,7 +728,7 @@ function completeModule() {
     const finished = pathwaysFinished(pathway);
     celebrate(finished ? 'Learning path completed' : 'Major module completed',
       finished
-        ? `You have completed every written module in ${pathway.name}. Complete the video classroom courses and the final practical project to unlock the certificate.`
+      ? `Your written modules are complete in ${pathway.name}. Certificate issuance is paused until the service can independently verify completion.`
         : 'You completed the lessons and practical work. Keep building one module at a time.');
   }
   go('study');
@@ -765,7 +763,7 @@ function saveVideoProject() {
   state.videoProjectCompleted = { ...(state.videoProjectCompleted || {}), [sel.videoPath]: Boolean(checkbox.checked) };
   save();
   const note = document.getElementById('videoProjectFeedback');
-  if (note) note.textContent = 'Practical project status saved. Return to Learning paths to check certificate eligibility.';
+  if (note) note.textContent = 'Practical project status saved to your learning record. Certificate issuance remains paused pending service verification.';
 }
 
 function saveCareerWork() {
@@ -864,67 +862,12 @@ function gradeAiTest() {
   if (percent >= 80) celebrate('AI course assessment', `You scored ${percent}%. Apply the skill to a real task and keep the evidence in your portfolio.`);
 }
 
-function saveCertificateName() {
-  const field = document.getElementById('progressCertificateName');
-  if (!field) return;
-  state.certificateName = field.value.trim().slice(0, 90);
-  save();
-  const note = document.getElementById('certificateNameSaved');
-  if (note) note.textContent = 'Name saved to your G WORLD learning record.';
-}
-
 function saveHours() {
   const field = document.getElementById('hours');
   if (!field) return;
   state.weeklyHours = Math.max(0, Math.min(80, Number(field.value) || 0));
   save();
   render();
-}
-
-async function createCertificate() {
-  const input = document.getElementById('certificateName');
-  const error = document.getElementById('certificateError');
-  const name = (input?.value || '').trim().slice(0, 90);
-  const pathway = paths.find(item => item.id === sel.certificatePath);
-  if (error) error.textContent = '';
-  if (!name) {
-    if (error) error.textContent = 'Please enter your full name before generating the certificate.';
-    return;
-  }
-  if (!pathway || !courseCertificateStatus(pathway)) {
-    if (error) error.textContent = 'Complete every module in this learning path before generating a certificate.';
-    return;
-  }
-  const button = document.getElementById('createCertificate');
-  if (button) {
-    button.disabled = true;
-    button.textContent = 'ISSUING…';
-  }
-  try {
-    const result = await host.api('/api/learning/certificate', {
-      method: 'POST',
-      body: JSON.stringify({ pathway: pathway.id, pathwayName: pathway.name, name })
-    });
-    const certificate = result?.certificate || {};
-    state.certificateName = name;
-    state.certificates = {
-      ...(state.certificates || {}),
-      [pathway.id]: {
-        id: certificate.id || `GW-${pathway.id.toUpperCase()}-${new Date().getFullYear()}`,
-        name,
-        date: formatIssueDate(certificate.issued_at)
-      }
-    };
-    save();
-    host.toast('Certificate issued and recorded against your G WORLD account.', 'success');
-    render();
-  } catch (requestError) {
-    if (button) {
-      button.disabled = false;
-      button.textContent = 'Create my certificate →';
-    }
-    if (error) error.textContent = requestError.message || 'The certificate could not be issued. Please try again.';
-  }
 }
 
 function filterMentors(query) {

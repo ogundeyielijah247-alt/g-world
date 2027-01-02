@@ -7,10 +7,13 @@ import {
 } from "./academy/workspace.js";
 import "./style.css";
 import "./workspace.css";
-import QRCode from "qrcode";
 import { mountHero, homeSlider } from "./hero.js";
 import { icon, sectionIcon } from "./icons.js";
 import { formatTotal, PLACEHOLDER_METRICS } from "./metrics.js";
+import {
+  renderAdminCertificatesPage, renderAdminCleanupPage, renderAdminMembersPage,
+  renderAdminMonitoringPage, renderManagedContentPage
+} from "./admin.js";
 
 const app = document.querySelector("#app");
 
@@ -24,6 +27,8 @@ const state = {
   token: "",
   error: "",
   loading: false,
+  paymentRequestKey: sessionStorage.getItem("gworld-payment-request-key") || "",
+  paymentRequestCourse: sessionStorage.getItem("gworld-payment-request-course") || "",
   data: null,
   supportMessages: [],
   adminPayments: [],
@@ -31,7 +36,14 @@ const state = {
   metrics: PLACEHOLDER_METRICS,
   selectedPayment: null,
   selectedCourse: null,
-  admin: null
+  admin: null,
+  adminMembers: [],
+  adminCertificates: [],
+  adminContent: [],
+  adminMonitoring: null,
+  expiredSessions: 0,
+  publicContent: [],
+  publicContentError: ""
 };
 
 const PAYMENT = {
@@ -134,13 +146,53 @@ function saveSession(member, token) {
 }
 
 async function loadAdminPayments() {
+  return loadAdminData("admin-payments");
+}
+
+async function loadAdminData(screen) {
+  const requests = {
+    "admin-payments": ["/api/admin/payments", "adminPayments", "payments"],
+    "admin-support": ["/api/admin/support", "supportMessages", "messages"],
+    "admin-members": ["/api/admin/members", "adminMembers", "members"],
+    "admin-certificates": ["/api/admin/certificates", "adminCertificates", "certificates"],
+    "admin-content": ["/api/admin/content?scope=learning", "adminContent", "items"],
+    "admin-jamb": ["/api/admin/content?scope=jamb", "adminContent", "items"],
+    "admin-information": ["/api/admin/content?scope=information", "adminContent", "items"],
+  };
+  state.error = "";
   try {
-    const result = await api("/api/admin/payments");
-    state.adminPayments = result.payments || [];
+    if (screen === "admin-monitoring") {
+      state.adminMonitoring = (await api("/api/admin/monitoring")).metrics;
+    } else if (screen === "admin-cleanup") {
+      state.expiredSessions = (await api("/api/admin/cleanup")).expiredSessions;
+    } else if (requests[screen]) {
+      const [path, key, resultKey] = requests[screen];
+      state[key] = (await api(path))[resultKey] || [];
+    }
   } catch (error) {
-    state.adminPayments = [];
     state.error = error.message;
   }
+}
+
+function openAdminScreen(screen) {
+  goTo(screen);
+  loadAdminData(screen).then(render);
+}
+
+async function loadPublishedContent(contentType) {
+  const requestedScreen = state.screen;
+  state.publicContent = [];
+  state.publicContentError = "";
+  render();
+  try {
+    const result = await api(`/api/content?type=${encodeURIComponent(contentType)}`);
+    if (state.screen !== requestedScreen) return;
+    state.publicContent = result.items || [];
+  } catch (error) {
+    if (state.screen !== requestedScreen) return;
+    state.publicContentError = error.message;
+  }
+  if (state.screen === requestedScreen) render();
 }
 
 /** Payment details: admin settings fall back to built-in PAYMENT defaults. */
@@ -177,6 +229,10 @@ function clearSession() {
     .then(() => localStorage.removeItem("gworld-logout-pending"))
     .catch(() => {});
   localStorage.removeItem("gworld");
+  sessionStorage.removeItem("gworld-payment-request-key");
+  sessionStorage.removeItem("gworld-payment-request-course");
+  state.paymentRequestKey = "";
+  state.paymentRequestCourse = "";
   state.member = null;
   state.token = "";
   state.admin = null;
@@ -249,6 +305,7 @@ async function generateMemberQR() {
     `${base}/verify/${encodeURIComponent(member.gworldId)}`;
 
   try {
+    const QRCode = (await import("qrcode")).default;
     await QRCode.toCanvas(canvas, verificationURL, {
       width: 150,
       margin: 2,
@@ -257,85 +314,6 @@ async function generateMemberQR() {
   } catch (error) {
     console.error("QR generation failed:", error);
   }
-}
-
-function certificateHTML(course, member) {
-  return `
-    <div class="certificate-preview">
-      <div class="certificate-border">
-        <div class="certificate-inner">
-
-          <div class="certificate-brand">
-            <div class="certificate-g-mark">${brandIcon()}</div>
-            <div>
-              <strong>G WORLD</strong>
-              <small>Discover What You Need to Know.</small>
-            </div>
-          </div>
-
-          <div class="certificate-kicker">
-            CERTIFICATE OF COMPLETION
-          </div>
-
-          <h1>Certificate of Achievement</h1>
-
-          <p class="certificate-intro">
-            This certificate is proudly presented to
-          </p>
-
-          <h2>${esc(member?.name || "Learner Name")}</h2>
-
-          <div class="certificate-rule"></div>
-
-          <p class="certificate-body">
-            for successfully completing the G WORLD learning programme
-          </p>
-
-          <h3>${esc(course?.title || "G WORLD Course")}</h3>
-
-          <div class="certificate-meta">
-            <div>
-              <small>G WORLD ID</small>
-              <strong>${esc(member?.gworldId || "GW-XX-XXXXXX")}</strong>
-            </div>
-
-            <div>
-              <small>CERTIFICATE ID</small>
-              <strong>GW-CERT-${esc(member?.gworldId || "XXXX")}</strong>
-            </div>
-
-            <div>
-              <small>DATE</small>
-              <strong>${new Date().toLocaleDateString("en-NG")}</strong>
-            </div>
-          </div>
-
-          <div class="certificate-footer">
-            <div class="certificate-sign">
-              <span></span>
-              <small>G WORLD AUTHORIZED SIGNATURE</small>
-            </div>
-
-            <div class="certificate-seal">
-              ${brandIcon()}
-              <span>G WORLD</span>
-              <small>VERIFIED</small>
-            </div>
-
-            <div class="certificate-sign">
-              <span></span>
-              <small>PROGRAMME DIRECTOR</small>
-            </div>
-          </div>
-
-          <div class="certificate-verify">
-            Scan the verification QR on the issued certificate to verify this achievement.
-          </div>
-
-        </div>
-      </div>
-    </div>
-  `;
 }
 
 function brandIcon() {
@@ -592,13 +570,37 @@ function screenHTML() {
   if (state.screen === "admin") return renderAdmin();
   if (state.screen === "admin-payments") return renderAdminPayments();
   if (state.screen === "admin-support") return renderAdminSupport();
-  if (state.screen === "admin-content") return renderAdminContent();
-  if (state.screen === "admin-jamb") return renderAdminJamb();
-  if (state.screen === "admin-information") return renderAdminInformation();
-  if (state.screen === "admin-certificates") return renderAdminCertificates();
-  if (state.screen === "admin-members") return renderAdminMembers();
-  if (state.screen === "admin-monitoring") return renderAdminMonitoring();
-  if (state.screen === "admin-cleanup") return renderAdminCleanup();
+  if (state.screen === "admin-content") return renderManagedContentPage({
+    nav: adminNav(), title: "Managed learning records",
+    description: "Create and publish course, lesson, video, question, and project records.",
+    items: state.adminContent, types: ["course", "lesson", "video", "question", "project"],
+    defaultType: "course", defaultStatus: "DRAFT", error: state.error, esc
+  });
+  if (state.screen === "admin-jamb") return renderManagedContentPage({
+    nav: adminNav(), title: "JAMB information manager",
+    description: "Publish reviewed JAMB information, news, syllabus, CBT resources, and subject combinations.",
+    items: state.adminContent,
+    types: ["jamb_information", "jamb_news", "jamb_syllabus", "jamb_combination", "jamb_cbt"],
+    defaultType: "jamb_news", defaultStatus: "DRAFT", error: state.error, esc
+  });
+  if (state.screen === "admin-information") return renderManagedContentPage({
+    nav: adminNav(), title: "Information review queue",
+    description: "Review, draft, publish, or archive information updates.",
+    items: state.adminContent, types: ["information"], defaultType: "information",
+    defaultStatus: "PENDING", error: state.error, esc
+  });
+  if (state.screen === "admin-certificates") return renderAdminCertificatesPage({
+    nav: adminNav(), certificates: state.adminCertificates, error: state.error, esc
+  });
+  if (state.screen === "admin-members") return renderAdminMembersPage({
+    nav: adminNav(), members: state.adminMembers, error: state.error, esc
+  });
+  if (state.screen === "admin-monitoring") return renderAdminMonitoringPage({
+    nav: adminNav(), metrics: state.adminMonitoring, error: state.error, esc
+  });
+  if (state.screen === "admin-cleanup") return renderAdminCleanupPage({
+    nav: adminNav(), expiredSessions: state.expiredSessions, error: state.error, esc
+  });
   if (state.screen === "admin-settings") return renderAdminSettings();
   return null;
 }
@@ -1149,6 +1151,7 @@ function renderJambInfoNews() {
       state.screen === "jamb-information"
         ? "JAMB Information"
         : "JAMB News";
+  const records = state.publicContent;
   return `
       <main class="home">
 
@@ -1161,43 +1164,23 @@ function renderJambInfoNews() {
           <h1>${title}</h1>
 
           <p>
-            New approved information appears under New Updates.
-            After the freshness period it moves into Existing Information.
+            Published updates are maintained by G WORLD administrators.
           </p>
 
         </section>
 
-        <section class="continue">
-
-          <div>
-            <div class="eyebrow">NEW UPDATES</div>
-            <h2>New information</h2>
-            <p>
-              Current reviewed information will appear here.
-            </p>
-          </div>
-
-          <span class="status-pill">NEW</span>
-
-        </section>
-
         <section class="doors">
-
-          <h2>Existing Information</h2>
-
+          <h2>Published updates</h2>
+          ${state.publicContentError ? `<p class="form-error" role="alert">${esc(state.publicContentError)}</p>` : ""}
           <div class="grid">
-
-            <article>
-              <small>01</small>
-              <h3>Previously reviewed information</h3>
-              <p>
-                Older information remains available instead of
-                disappearing when newer information arrives.
-              </p>
-            </article>
-
+            ${records.length ? records.map((item, index) => `
+              <article>
+                <small>${String(index + 1).padStart(2, "0")} · ${esc(item.updated_at || "")}</small>
+                <h3>${esc(item.title)}</h3>
+                <p>${esc(item.summary || item.body)}</p>
+              </article>
+            `).join("") : state.publicContentError ? "" : "<p>No published updates are available yet.</p>"}
           </div>
-
         </section>
 
         ${supportButton()}
@@ -1247,10 +1230,20 @@ function renderJambSyllabus() {
 
         <section class="doors">
 
-          <h2>Subjects</h2>
+          <h2>Published syllabus guidance</h2>
+          ${state.publicContentError ? `<p class="form-error" role="alert">${esc(state.publicContentError)}</p>` : ""}
 
           <div class="grid">
-
+            ${state.publicContent.length ? state.publicContent.map((item, index) => `
+              <article>
+                <small>${String(index + 1).padStart(2, "0")} · ${esc(item.updated_at || "")}</small>
+                <h3>${esc(item.title)}</h3>
+                <p>${esc(item.summary || item.body)}</p>
+              </article>
+            `).join("") : state.publicContentError ? "" : "<p>No published syllabus guidance is available yet.</p>"}
+          </div>
+          <h2>Subjects</h2>
+          <div class="grid">
             ${subjects.map((subject, index) => `
               <article>
                 <small>${String(index + 1).padStart(2, "0")}</small>
@@ -1411,24 +1404,6 @@ function renderJambCbtPractice() {
 }
 
 function renderJambCombinations() {
-  const courses = [
-      "Accounting",
-      "Medicine and Surgery",
-      "Computer Science",
-      "Economics",
-      "Law",
-      "Mass Communication",
-      "Business Administration",
-      "Engineering",
-      "Nursing",
-      "Pharmacy",
-      "Political Science",
-      "Statistics",
-      "Mathematics",
-      "Agriculture",
-      "Education",
-      "Architecture"
-    ];
   return `
       <main class="home">
 
@@ -1441,8 +1416,7 @@ function renderJambCombinations() {
           <h1>Find your course.</h1>
 
           <p>
-            Search or select a course to view its currently approved
-            subject combination.
+            Search published course records to view their current subject requirements.
           </p>
 
         </section>
@@ -1465,17 +1439,15 @@ function renderJambCombinations() {
           <h2>Courses</h2>
 
           <div class="grid" id="combination-grid">
-
-            ${courses.map((course, index) => `
-              <article data-course-combination="${esc(course)}">
+            ${state.publicContent.length ? state.publicContent.map((item, index) => `
+              <article data-course-combination="${esc(item.title)}" data-content-slug="${esc(item.slug)}">
                 <small>${String(index + 1).padStart(2, "0")}</small>
-                <h3>${esc(course)}</h3>
-                <p>
-                  View current subject combination.
-                </p>
+                <h3>${esc(item.title)}</h3>
+                <p>${esc(item.summary || "View the published subject requirements.")}</p>
               </article>
-            `).join("")}
-
+            `).join("") : state.publicContentError
+              ? `<p class="form-error" role="alert">${esc(state.publicContentError)}</p>`
+              : "<p>No subject combinations are currently published.</p>"}
           </div>
 
         </section>
@@ -1491,7 +1463,10 @@ function renderJambCombinations() {
 }
 
 function renderCombinationResult() {
-  const course = state.selectedCourse || "Selected Course";
+  const selected = typeof state.selectedCourse === "string"
+    ? { title: state.selectedCourse }
+    : state.selectedCourse;
+  const course = selected?.title || "Selected Course";
   return `
       <main class="home">
 
@@ -1503,60 +1478,15 @@ function renderCombinationResult() {
 
           <h1>${esc(course)}</h1>
 
-          <p>
-            Current information is maintained by the G WORLD
-            administrator and reviewed against approved sources.
-          </p>
+          <p>Published subject combination and its latest review date.</p>
 
         </section>
 
-        <section class="continue">
-
-          <div>
-            <div class="eyebrow">CURRENT RECORD</div>
-
-            <h2>Required subjects</h2>
-
-            <p>
-              The exact current combination will be displayed from
-              the approved G WORLD information record.
-            </p>
-          </div>
-
-          <span class="status-pill">LAST VERIFIED</span>
-
-        </section>
-
-        <section class="doors">
-
-          <div class="grid">
-
-            <article>
-              <small>01</small>
-              <h3>Subject 1</h3>
-              <p>Current approved requirement.</p>
-            </article>
-
-            <article>
-              <small>02</small>
-              <h3>Subject 2</h3>
-              <p>Current approved requirement.</p>
-            </article>
-
-            <article>
-              <small>03</small>
-              <h3>Subject 3</h3>
-              <p>Current approved requirement.</p>
-            </article>
-
-            <article>
-              <small>04</small>
-              <h3>Subject 4</h3>
-              <p>Where applicable.</p>
-            </article>
-
-          </div>
-
+        <section class="panel">
+          <div class="eyebrow">CURRENT RECORD · ${esc(selected?.updated_at || "DATE NOT PROVIDED")}</div>
+          ${selected?.body
+            ? `<p style="white-space:pre-wrap">${esc(selected.body)}</p>`
+            : "<p>No published subject combination details are available for this course.</p>"}
         </section>
 
         ${supportButton()}
@@ -1629,11 +1559,12 @@ function renderWorkReady() {
           <div>
             <div class="eyebrow">CERTIFICATION</div>
 
-            <h2>Every completed Work Ready course can lead to a certificate.</h2>
+            <h2>Certificate issuance is currently paused.</h2>
 
             <p>
-              Completion, verification and any required payment review
-              are handled through G WORLD.
+              Existing server-issued certificates remain available.
+              New certificates will return when the service can verify
+              course completion independently.
             </p>
           </div>
 
@@ -1710,7 +1641,7 @@ function renderWorkCourse() {
 
           <p>
             G WORLD learning access is one-time and includes eligible
-            learning content and certificate workflow.
+            learning content. Certificate issuance is currently paused.
           </p>
 
           <div class="price" data-payment-price>${naira(paymentInfo().amount)}</div>
@@ -1769,8 +1700,9 @@ function renderPayment() {
               <p>
                 Your payment gives you access to the structured G WORLD
                 learning journey, including lessons, practice,
-                assessment, projects where applicable and certificate
-                eligibility after successful completion and review.
+                assessment and projects where applicable. Certificate
+                issuance is paused until completion can be verified by
+                the service.
               </p>
 
             </div>
@@ -2013,9 +1945,6 @@ function renderSupport() {
 }
 
 function renderCertificate() {
-  const course = state.selectedCourse || {
-      title: "G WORLD Course"
-    };
   return `
       <main class="home">
 
@@ -2028,27 +1957,15 @@ function renderCertificate() {
           <h1>Your G WORLD certificate</h1>
 
           <p>
-            Every eligible completed course uses your persistent
-            G WORLD identity and a certificate-specific record.
+            Certificate issuance is paused until the service can
+            independently verify course completion.
           </p>
 
         </section>
 
-        ${certificateHTML(course, state.member)}
-
-        <section class="continue">
-
-          <div>
-            <div class="eyebrow">VERIFICATION</div>
-
-            <h2>Your G WORLD ID is part of your certificate identity.</h2>
-
-            <p>
-              Certificates can be verified through the G WORLD
-              verification system.
-            </p>
-          </div>
-
+        <section class="panel">
+          <h2>No new certificates are available</h2>
+          <p>Previously issued certificates remain available from your account's server-backed certificate register.</p>
         </section>
 
         ${supportButton()}
@@ -2170,7 +2087,12 @@ function renderInfoHub() {
     <main class="home">
       ${commonNav()}
       <section class="hero"><div class="eyebrow">G WORLD · KNOWLEDGE HUB</div><h1>${hub.title}</h1><p>${hub.summary}</p></section>
-      <section class="continue"><div><div class="eyebrow">NEW UPDATES</div><h2>Your information hub</h2><p>Published updates will appear here when the information service is connected. In the meantime, start with the practical guidance below.</p></div><span class="status-pill">GETTING STARTED</span></section>
+      <section class="doors"><h2>Published information</h2>
+        ${state.publicContentError ? `<p class="form-error" role="alert">${esc(state.publicContentError)}</p>` : ""}
+        <div class="grid">${state.publicContent.length ? state.publicContent.map(item => `
+          <article><small>${esc(item.updated_at || "")}</small><h3>${esc(item.title)}</h3><p>${esc(item.summary || item.body)}</p></article>
+        `).join("") : state.publicContentError ? "" : "<p>No published information is available yet.</p>"}</div>
+      </section>
       <section class="doors"><h2>A useful place to begin</h2><div class="grid">${hub.tips.map(([title, text], i) => `<article><small>0${i + 1}</small><h3>${title}</h3><p>${text}</p></article>`).join('')}</div></section>
       ${supportButton()}
     </main>`;
@@ -2270,19 +2192,19 @@ function renderAdmin() {
             <article data-a="admin-payments">
               <small>01</small>
               <h3>Payment Reviews</h3>
-              <p>Review ₦3,000 payment submissions.</p>
+              <p>Review manual payment submissions.</p>
             </article>
 
             <article data-a="admin-support">
               <small>02</small>
               <h3>Support Inbox</h3>
-              <p>Read and reply to learner messages.</p>
+              <p>Read and resolve learner messages.</p>
             </article>
 
             <article data-a="admin-content">
               <small>03</small>
-              <h3>Learning Content</h3>
-              <p>Manage courses, lessons, skills and videos.</p>
+              <h3>Managed Learning Records</h3>
+              <p>Create, edit and publish managed content records.</p>
             </article>
 
             <article data-a="admin-jamb">
@@ -2300,7 +2222,7 @@ function renderAdmin() {
             <article data-a="admin-certificates">
               <small>06</small>
               <h3>Certificates</h3>
-              <p>Review completion and certificate records.</p>
+              <p>Review issued records; new issuance is paused.</p>
             </article>
 
             <article data-a="admin-members">
@@ -2312,13 +2234,13 @@ function renderAdmin() {
             <article data-a="admin-monitoring">
               <small>08</small>
               <h3>Monitoring</h3>
-              <p>Watch traffic, usage and system health.</p>
+              <p>View live database-backed operational counts.</p>
             </article>
 
             <article data-a="admin-cleanup">
               <small>09</small>
               <h3>Storage & Cleanup</h3>
-              <p>Review unnecessary temporary information.</p>
+              <p>Preview and remove expired sessions only.</p>
             </article>
 
             <article data-a="admin-settings">
@@ -2332,16 +2254,9 @@ function renderAdmin() {
         </section>
 
         <section class="admin-status-panel">
-
-          <div class="eyebrow">SYSTEM STATUS</div>
-
-          <h2>GREEN — NORMAL</h2>
-
-          <p>
-            Monitoring is designed to conserve free-tier resources
-            and protect core G WORLD functions.
-          </p>
-
+          <div class="eyebrow">LIVE D1 OVERVIEW</div>
+          <h2>${state.adminMonitoring ? `${Number(state.adminMonitoring.members) || 0} MEMBERS` : "OPEN MONITORING FOR LIVE COUNTS"}</h2>
+          <p>Traffic and Worker traces are available through Cloudflare observability, not inferred by this dashboard.</p>
         </section>
 
       </main>
@@ -2361,7 +2276,7 @@ function renderAdminPayments() {
           <h1>Payment Reviews</h1>
 
           <p>
-            Review manual ₦3,000 payment submissions before unlocking
+            Review manual ${naira(paymentInfo().amount)} payment submissions before unlocking
             paid learning access.
           </p>
 
@@ -2431,10 +2346,12 @@ function renderAdminSupport() {
 
           <p>
             Learner messages are grouped here so the administrator
-            can read and respond.
+            can read and resolve them.
           </p>
 
         </section>
+
+        ${state.error ? `<p class="form-error" role="alert">${esc(state.error)}</p>` : ""}
 
         <section class="doors">
 
@@ -2455,17 +2372,14 @@ function renderAdminSupport() {
                         <br>
                         ${esc(m.message || "")}
                       </span>
-                      <strong>${esc(m.status || "OPEN")}</strong>
+                      <span><strong>${esc(m.status || "OPEN")}</strong>
+                      ${String(m.status || "OPEN") === "OPEN" ? `<button class="secondary" type="button" data-a="support-resolve" data-support-id="${esc(m.id)}">RESOLVE</button>` : ""}</span>
                     </div>
                   `).join("")
                   : `<p>
                       Messages from members will appear here.
                     </p>`
               }
-
-              <button class="primary" data-a="support-open">
-                OPEN INBOX
-              </button>
 
             </article>
 
@@ -3101,16 +3015,19 @@ document.addEventListener("click", async event => {
 
   if (action === "opportunities") {
     goTo("opportunities");
+    loadPublishedContent("information");
     return;
   }
 
   if (action === "research") {
     goTo("research");
+    loadPublishedContent("information");
     return;
   }
 
   if (action === "academic") {
     goTo("academic");
+    loadPublishedContent("information");
     return;
   }
 
@@ -3127,16 +3044,19 @@ document.addEventListener("click", async event => {
 
   if (action === "jamb-information") {
     goTo("jamb-information");
+    loadPublishedContent("jamb_information");
     return;
   }
 
   if (action === "jamb-news") {
     goTo("jamb-news");
+    loadPublishedContent("jamb_news");
     return;
   }
 
   if (action === "jamb-syllabus") {
     goTo("jamb-syllabus");
+    loadPublishedContent("jamb_syllabus");
     return;
   }
 
@@ -3147,6 +3067,7 @@ document.addEventListener("click", async event => {
 
   if (action === "jamb-combinations") {
     goTo("jamb-combinations");
+    loadPublishedContent("jamb_combination");
     return;
   }
 
@@ -3175,6 +3096,13 @@ document.addEventListener("click", async event => {
 
   if (action === "payment-submitted") {
     const button = target;
+    const courseTitle = state.selectedCourse?.title || "G WORLD Learning Access";
+    if (!state.paymentRequestKey || state.paymentRequestCourse !== courseTitle) {
+      state.paymentRequestKey = crypto.randomUUID();
+      state.paymentRequestCourse = courseTitle;
+    }
+    sessionStorage.setItem("gworld-payment-request-key", state.paymentRequestKey);
+    sessionStorage.setItem("gworld-payment-request-course", courseTitle);
     button.disabled = true;
     button.textContent = "RECORDING…";
 
@@ -3182,10 +3110,15 @@ document.addEventListener("click", async event => {
       await api("/api/payment/submit", {
         method: "POST",
         body: JSON.stringify({
-          course: state.selectedCourse?.title || "G WORLD Learning Access"
+          course: courseTitle,
+          idempotencyKey: state.paymentRequestKey
         })
       });
 
+      state.paymentRequestKey = "";
+      state.paymentRequestCourse = "";
+      sessionStorage.removeItem("gworld-payment-request-key");
+      sessionStorage.removeItem("gworld-payment-request-course");
       state.screen = "payment-status";
       render();
 
@@ -3234,52 +3167,13 @@ document.addEventListener("click", async event => {
 
   if (action === "admin") {
     goTo("admin");
+    loadAdminData("admin-monitoring").then(render);
     return;
   }
 
-  if (action === "admin-payments") {
-    goTo("admin-payments");
-    loadAdminPayments().then(render);
-    return;
-  }
-
-  if (action === "admin-support") {
-    goTo("admin-support");
-    return;
-  }
-
-  if (action === "admin-content") {
-    goTo("admin-content");
-    return;
-  }
-
-  if (action === "admin-jamb") {
-    goTo("admin-jamb");
-    return;
-  }
-
-  if (action === "admin-information") {
-    goTo("admin-information");
-    return;
-  }
-
-  if (action === "admin-certificates") {
-    goTo("admin-certificates");
-    return;
-  }
-
-  if (action === "admin-members") {
-    goTo("admin-members");
-    return;
-  }
-
-  if (action === "admin-monitoring") {
-    goTo("admin-monitoring");
-    return;
-  }
-
-  if (action === "admin-cleanup") {
-    goTo("admin-cleanup");
+  if (["admin-payments", "admin-support", "admin-content", "admin-jamb", "admin-information",
+    "admin-certificates", "admin-members", "admin-monitoring", "admin-cleanup"].includes(action)) {
+    openAdminScreen(action);
     return;
   }
 
@@ -3332,14 +3226,86 @@ document.addEventListener("click", async event => {
   }
 
   if (action === "support-open") {
+    await loadAdminData("admin-support");
+    render();
+    return;
+  }
+
+  if (action === "support-resolve") {
     try {
-      const result = await api("/api/admin/support");
-      state.supportMessages = result.messages || [];
-      render();
+      await api("/api/admin/support/review", {
+        method: "POST",
+        body: JSON.stringify({ messageId: Number(target.dataset.supportId) })
+      });
+      showToast("Support message resolved.");
+      await loadAdminData("admin-support");
     } catch (error) {
       state.error = error.message;
-      render();
     }
+    render();
+    return;
+  }
+
+  if (action === "content-new") {
+    const form = app.querySelector("#managed-content-form");
+    if (!form) return;
+    form.reset();
+    form.elements.namedItem("id").value = "";
+    form.elements.namedItem("contentType").value = target.dataset.contentType || "information";
+    form.elements.namedItem("status").value = state.screen === "admin-information" ? "PENDING" : "DRAFT";
+    form.scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
+  }
+
+  if (action === "content-edit") {
+    const item = state.adminContent.find(row => String(row.id) === target.dataset.contentId);
+    const form = app.querySelector("#managed-content-form");
+    if (!item || !form) return;
+    for (const [name, value] of Object.entries({
+      id: item.id,
+      contentType: item.content_type,
+      title: item.title,
+      slug: item.slug,
+      summary: item.summary,
+      body: item.body,
+      status: item.status
+    })) {
+      form.elements.namedItem(name).value = value ?? "";
+    }
+    form.scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
+  }
+
+  if (action === "content-publish") {
+    const item = state.adminContent.find(row => String(row.id) === target.dataset.contentId);
+    if (!item) return;
+    try {
+      await api("/api/admin/content", {
+        method: "POST",
+        body: JSON.stringify({ ...item, contentType: item.content_type, status: "PUBLISHED" })
+      });
+      showToast("Content published.");
+      await loadAdminData(state.screen);
+    } catch (error) {
+      state.error = error.message;
+    }
+    render();
+    return;
+  }
+
+  if (action === "cleanup-expired") {
+    if (!state.expiredSessions || !window.confirm(`Remove ${state.expiredSessions} expired sessions?`)) return;
+    try {
+      const result = await api("/api/admin/cleanup", {
+        method: "POST",
+        body: JSON.stringify({ action: "delete-expired-sessions" })
+      });
+      showToast(`${result.removed} expired session(s) removed.`);
+      await loadAdminData("admin-cleanup");
+    } catch (error) {
+      state.error = error.message;
+    }
+    render();
     return;
   }
 
@@ -3357,7 +3323,8 @@ document.addEventListener("click", async event => {
   }
 
   if (target.dataset.courseCombination) {
-    state.selectedCourse = target.dataset.courseCombination;
+    state.selectedCourse = state.publicContent.find(item => item.slug === target.dataset.contentSlug)
+      || { title: target.dataset.courseCombination };
     goTo("combination-result");
     return;
   }
@@ -3613,6 +3580,7 @@ document.addEventListener("submit", async event => {
       state.history = [];
       state.screen = "admin";
       render();
+      loadAdminData("admin-monitoring").then(render);
 
     } catch (error) {
       setFormBusy(form, false);
@@ -3673,6 +3641,27 @@ document.addEventListener("submit", async event => {
       setFormError(form, error.message);
     }
 
+    return;
+  }
+
+  if (event.target.getAttribute("id") === "managed-content-form") {
+    event.preventDefault();
+    const form = event.target;
+    const data = Object.fromEntries(new FormData(form));
+    setFormError(form, "");
+    setFormBusy(form, true, "SAVING…");
+    try {
+      await api("/api/admin/content", {
+        method: "POST",
+        body: JSON.stringify(data)
+      });
+      await loadAdminData(state.screen);
+      showToast("Content saved.");
+      render();
+    } catch (error) {
+      setFormBusy(form, false);
+      setFormError(form, error.message);
+    }
     return;
   }
 });

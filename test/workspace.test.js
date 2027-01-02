@@ -107,17 +107,26 @@ test('mentor profiles only expose the channels that were identified', () => {
   assert.ok(!profile.includes('http://'));
 });
 
-test('the certificate screen stays honest about what it issues', () => {
+test('certificate issuance stays paused and only server-register records are shown', () => {
   sel.certificatePath = 'data';
   const locked = workspacePage('certificate').html;
-  assert.ok(/Certificate not yet available/.test(locked), 'incomplete pathways cannot generate a certificate');
+  assert.ok(/Certificate issuance paused/.test(locked));
 
   const pathway = paths.find(item => item.id === 'data');
   const completed = pathway.modules.map((_, index) => `data-${index}`);
   const videoCompleted = Object.fromEntries(videoLibrary.data.courses.map((_, index) => [`data-${index}`, true]));
-  hydrateState({ completed, videoCompleted, videoProjectCompleted: { data: true }, certificateName: 'Ada Learner' });
-  const unlocked = workspacePage('certificate').html;
-  assert.ok(/Generate your course certificate/.test(unlocked));
-  assert.ok(/not an accredited qualification/.test(unlocked));
+  hydrateState({
+    completed,
+    videoCompleted,
+    videoProjectCompleted: { data: true },
+    certificates: { data: { id: 'LOCAL-FORGED', name: 'Ada Learner' } }
+  });
+  assert.deepEqual(state.certificates, {}, 'local mirror certificates are ignored');
+  assert.ok(/Certificate issuance paused/.test(workspacePage('certificate').html));
+
+  state.certificates = { data: { id: 'GW-DATA-2027-ABCDEF', name: 'Ada Learner', date: '2027-01-01' } };
+  const issued = workspacePage('certificate').html;
+  assert.ok(issued.includes('GW-DATA-2027-ABCDEF'));
+  assert.ok(issued.includes('server register'));
   hydrateState(null);
 });
